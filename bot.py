@@ -1,9 +1,7 @@
-import asyncio
 import io
 import os
 import random
 import re
-import sqlite3
 import textwrap
 import time
 import unicodedata
@@ -15,13 +13,19 @@ from discord.ext import commands
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 
+from utils.database import (
+    close_db_pool,
+    get_member_data,
+    init_db_pool,
+    save_member_data,
+    sync_member_profile,
+)
+
 # 1. Muat konfigurasi dari file .env
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-PUBLIC_CHAT_ID = int(os.getenv("PUBLIC_CHAT_ID", "1484499488688181248").strip() or "1484499488688181248")
-RULES_CHANNEL_ID = int(os.getenv("RULES_CHANNEL_ID", "1346324015370735657").strip() or "1346324015370735657")
-INTRO_CHANNEL_ID = int(os.getenv("INTRO_CHANNEL_ID", "1573754933163982849").strip() or "1573754933163982849")
-KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "1573755063372091433").strip() or "1573755063372091433")
+INTRO_CHANNEL_ID = int(os.getenv("INTRO_CHANNEL_ID", "0").strip() or "0")
+KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "0").strip() or "0")
 MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "0").strip() or "0")
 MALE_ROLE_ID = int(os.getenv("MALE_ROLE_ID", "0").strip() or "0")
 FEMALE_ROLE_ID = int(os.getenv("FEMALE_ROLE_ID", "0").strip() or "0")
@@ -32,7 +36,7 @@ SURAT_CHANNEL_ID = int(os.getenv("SURAT_CHANNEL_ID", "0").strip() or "0")
 # Channel yang dilewati oleh auto-reply sapaan santai agar tetap bersih
 CASUAL_IGNORED_CHANNELS = {
     ch_id for ch_id in (
-        RULES_CHANNEL_ID, INTRO_CHANNEL_ID, KTP_CHANNEL_ID,
+        INTRO_CHANNEL_ID, KTP_CHANNEL_ID,
         LETTER_LOG_CHANNEL_ID, POSTBOX_CHANNEL_ID, SURAT_CHANNEL_ID
     ) if ch_id
 }
@@ -45,14 +49,8 @@ ANIME_KEYWORDS = [
     "SUPRANATURAL", "SUPERNATURAL", "MISTERY", "MYSTERY"
 ]
 
-# Pengaturan kualitas & ukuran akhir ID Card (ringan & cepat muat di mobile)
-RESAMPLE_LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
-CARD_OUTPUT_SIZE = (960, 540)
-_CARD_ASSETS = None
-
 # Pencatat indeks terakhir agar balasan otomatis tidak berulang berturut-turut
 last_reply_index = {
-    "welcome": -1,
     "card": -1,
     "intro": -1,
     "sapa": -1,
@@ -73,28 +71,6 @@ def pick_reply(category: str, options: list[str]) -> str:
     idx = random.choice(available) if available else 0
     last_reply_index[category] = idx
     return options[idx]
-
-
-def get_card_assets():
-    """Muat template, mask avatar, dan font sekali saja ke RAM agar render super cepat."""
-    global _CARD_ASSETS
-    if _CARD_ASSETS is None:
-        template = Image.open("assets/template.jpeg").convert("RGBA").resize((1280, 720), RESAMPLE_LANCZOS)
-        avatar_mask = Image.new("L", (152, 152), 0)
-        ImageDraw.Draw(avatar_mask).ellipse((0, 0, 152, 152), fill=255)
-
-        _CARD_ASSETS = {
-            "template": template,
-            "avatar_mask": avatar_mask,
-            "font_name": ImageFont.truetype("assets/Poppins-Bold.ttf", 30),
-            "font_user": ImageFont.truetype("assets/Poppins-Regular.ttf", 20),
-            "font_id": ImageFont.truetype("assets/Poppins-Regular.ttf", 19),
-            "font_val": ImageFont.truetype("assets/Poppins-Bold.ttf", 22),
-            "font_bio": ImageFont.truetype("assets/Poppins-Regular.ttf", 22),
-            "font_anime": ImageFont.truetype("assets/Poppins-Regular.ttf", 20),
-            "font_pill": ImageFont.truetype("assets/Poppins-Bold.ttf", 16),
-        }
-    return _CARD_ASSETS
 
 
 # 2. Deteksi otomatis berbagai variasi penulisan gender
@@ -157,64 +133,7 @@ def parse_intro_fields(biodata: str):
     return anime_hobby_lines, bio_lines
 
 
-# 4. Setup Database SQLite untuk menyimpan data intro & nomor urut member
-def init_db():
-    conn = sqlite3.connect("database.db")
-    c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS members (
-            user_id INTEGER PRIMARY KEY,
-            member_number INTEGER,
-            asal TEXT,
-            gender TEXT,
-            umur_zodiak TEXT,
-            waifu_husbu TEXT,
-            biodata TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-
-def save_member_data(user_id, asal, gender, umur_zodiak, waifu_husbu, biodata):
-    conn = sqlite3.connect("database.db")
-    c = conn.cursor()
-    c.execute("SELECT member_number FROM members WHERE user_id = ?", (user_id,))
-    row = c.fetchone()
-
-    if row:
-        member_number = row[0]
-        c.execute("""
-            UPDATE members
-            SET asal = ?, gender = ?, umur_zodiak = ?, waifu_husbu = ?, biodata = ?
-            WHERE user_id = ?
-        """, (asal, gender, umur_zodiak, waifu_husbu, biodata, user_id))
-    else:
-        c.execute("SELECT COALESCE(MAX(member_number), 0) + 1 FROM members")
-        member_number = c.fetchone()[0]
-        c.execute("""
-            INSERT INTO members (user_id, member_number, asal, gender, umur_zodiak, waifu_husbu, biodata)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (user_id, member_number, asal, gender, umur_zodiak, waifu_husbu, biodata))
-
-    conn.commit()
-    conn.close()
-    return member_number
-
-
-def get_member_data(user_id):
-    conn = sqlite3.connect("database.db")
-    c = conn.cursor()
-    c.execute("""
-        SELECT member_number, asal, gender, umur_zodiak, waifu_husbu, biodata
-        FROM members WHERE user_id = ?
-    """, (user_id,))
-    row = c.fetchone()
-    conn.close()
-    return row
-
-
-# 5. Bersihkan emoji dari nama role & ubah font unik nama member jadi huruf normal
+# 4. Bersihkan emoji dari nama role & ubah font unik nama member jadi huruf normal
 def clean_role_name(name: str) -> str:
     cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
     cleaned = cleaned.replace("•", "").strip(" -•|")
@@ -224,13 +143,22 @@ def clean_role_name(name: str) -> str:
 def clean_display_name(name: str, fallback: str) -> str:
     normalized = unicodedata.normalize("NFKD", name)
     cleaned = "".join(ch for ch in normalized if 32 <= ord(ch) <= 126).strip()
-    return cleaned[:15] if cleaned else fallback[:15]
+    return cleaned[:16] if cleaned else fallback[:16]
 
 
-# 6. Gambar kapsul (pill badge) role dengan posisi teks & baris yang presisi
-def draw_role_pills(draw, role_items, start_x, start_y, max_x, font, box_height=78):
+def get_member_card_roles(member: discord.Member) -> list[str]:
+    """Ambil daftar nama role kartu member yang sudah dibersihkan untuk disimpan ke Supabase."""
+    return [
+        clean_role_name(r.name)
+        for r in reversed(member.roles)
+        if any(k in r.name.upper() for k in KARTU_KEYWORDS)
+    ]
+
+
+# 5. Gambar kapsul (pill badge) role dengan posisi teks & baris yang presisi
+def draw_role_pills(draw, roles, start_x, start_y, max_x, font, box_height=76):
     pad_x = 16
-    pill_h = 32
+    pill_h = 30
     gap_x = 12
     gap_y = 10
 
@@ -238,7 +166,8 @@ def draw_role_pills(draw, role_items, start_x, start_y, max_x, font, box_height=
     current_row = []
     current_x = start_x
 
-    for label, rgb in role_items[:6]:
+    for role in roles[:6]:
+        label = clean_role_name(role.name)
         bbox = draw.textbbox((0, 0), label, font=font)
         text_w = bbox[2] - bbox[0]
         pill_w = text_w + (pad_x * 2)
@@ -248,7 +177,7 @@ def draw_role_pills(draw, role_items, start_x, start_y, max_x, font, box_height=
             current_row = []
             current_x = start_x
 
-        current_row.append((label, rgb, bbox, pill_w))
+        current_row.append((role, label, bbox, pill_w))
         current_x += pill_w + gap_x
 
     if current_row:
@@ -263,13 +192,14 @@ def draw_role_pills(draw, role_items, start_x, start_y, max_x, font, box_height=
 
     for row in rows:
         x = start_x
-        for label, rgb, bbox, pill_w in row:
+        for role, label, bbox, pill_w in row:
+            rgb = role.color.to_rgb()
             fill_color = rgb if rgb != (0, 0, 0) else (120, 28, 28)
 
             draw.rounded_rectangle(
                 [x, y, x + pill_w, y + pill_h],
                 radius=pill_h // 2,
-                fill=(*fill_color, 225),
+                fill=(*fill_color, 215),
                 outline=(212, 175, 55, 255),
                 width=1
             )
@@ -279,127 +209,96 @@ def draw_role_pills(draw, role_items, start_x, start_y, max_x, font, box_height=
             text_x = round(cx - ((bbox[0] + bbox[2]) / 2))
             text_y = round(cy - ((bbox[1] + bbox[3]) / 2))
 
-            draw.text((text_x, text_y), label, font=font, fill=(250, 246, 238, 255))
+            draw.text((text_x, text_y), label, font=font, fill=(248, 244, 236, 255))
             x += pill_w + gap_x
         y += pill_h + gap_y
 
 
-# 7. Render gambar ID Card AMBANIMESQD (Cepat, Ringan, & Teks Jelas di Mobile)
-def _render_id_card_sync(
-    member_id: int,
-    display_name: str,
-    username: str,
-    joined_str: str,
-    avatar_bytes: bytes,
-    role_kartu_items: list[tuple[str, tuple[int, int, int]]],
-    role_anime_items: list[tuple[str, tuple[int, int, int]]],
-    data: tuple
-) -> io.BytesIO:
+# 6. Render gambar ID Card AMBANIMESQD
+async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     member_number, asal, gender, umur_zodiak, waifu_husbu, biodata = data
-    assets = get_card_assets()
 
-    base = assets["template"].copy()
+    base = Image.open("assets/template.jpeg").convert("RGBA").resize((1280, 720))
     draw = ImageDraw.Draw(base, "RGBA")
 
-    ivory = (248, 244, 236, 255)
-    soft_gray = (218, 211, 200, 255)
+    font_name = ImageFont.truetype("assets/Poppins-Bold.ttf", 28)
+    font_user = ImageFont.truetype("assets/Poppins-Regular.ttf", 18)
+    font_id = ImageFont.truetype("assets/Poppins-Regular.ttf", 17)
+    font_val = ImageFont.truetype("assets/Poppins-Bold.ttf", 20)
+    font_bio = ImageFont.truetype("assets/Poppins-Regular.ttf", 19)
+    font_anime = ImageFont.truetype("assets/Poppins-Regular.ttf", 17)
+    font_pill = ImageFont.truetype("assets/Poppins-Bold.ttf", 15)
+
+    ivory = (244, 239, 230, 255)
+    soft_gray = (195, 188, 178, 255)
 
     # --- A. Foto Profil (Avatar) Bulat di Dalam Bingkai Cermin ---
-    avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize((152, 152), RESAMPLE_LANCZOS)
-    base.paste(avatar, (152, 222), assets["avatar_mask"])
+    avatar_bytes = await member.display_avatar.with_size(256).read()
+    avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize((152, 152))
+
+    mask = Image.new("L", (152, 152), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, 152, 152), fill=255)
+    base.paste(avatar, (152, 222), mask)
 
     # --- B. ID Discord di Kiri Atas ---
-    draw.text((352, 100), str(member_id), font=assets["font_id"], fill=soft_gray)
+    draw.text((352, 102), str(member.id), font=font_id, fill=soft_gray)
 
     # --- C. Panel Kiri (Nama, Username, Asal, Member Sejak, Gender) ---
-    draw.text((228, 426), display_name, font=assets["font_name"], fill=ivory, anchor="mm")
-    draw.text((228, 458), f"@{username}"[:22], font=assets["font_user"], fill=soft_gray, anchor="mm")
+    display_name = clean_display_name(member.display_name, member.name)
+    draw.text((228, 428), display_name, font=font_name, fill=ivory, anchor="mm")
+    draw.text((228, 458), f"@{member.name}", font=font_user, fill=soft_gray, anchor="mm")
 
-    draw.text((90, 509), asal[:18], font=assets["font_val"], fill=ivory)
-    draw.text((90, 564), joined_str, font=assets["font_val"], fill=ivory)
-    draw.text((90, 619), gender[:16], font=assets["font_val"], fill=ivory)
+    joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
+    draw.text((90, 510), asal[:20], font=font_val, fill=ivory)
+    draw.text((90, 565), joined_str, font=font_val, fill=ivory)
+    draw.text((90, 620), gender[:18], font=font_val, fill=ivory)
 
     # --- D. Pisahkan teks Anime & Hobi vs Biodata Intro ---
     anime_hobby_lines, bio_lines = parse_intro_fields(biodata)
 
     # --- E. Kotak Role Kartu (kiri) & Kotak Anime & Hobby (kanan) ---
-    draw_role_pills(draw, role_kartu_items, start_x=444, start_y=229, max_x=790, font=assets["font_pill"], box_height=78)
+    role_kartu = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in KARTU_KEYWORDS)]
+    role_anime = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in ANIME_KEYWORDS)]
+
+    draw_role_pills(draw, role_kartu, start_x=444, start_y=230, max_x=790, font=font_pill, box_height=76)
 
     if anime_hobby_lines:
         wrapped_ah = []
         for paragraph in anime_hobby_lines:
-            wrapped_ah.extend(textwrap.wrap(paragraph, width=28) or [""])
+            wrapped_ah.extend(textwrap.wrap(paragraph, width=32) or [""])
 
-        ah_y = 230
+        ah_y = 234
         for line in wrapped_ah[:3]:
-            draw.text((852, ah_y), line, font=assets["font_anime"], fill=ivory)
-            ah_y += 26
+            draw.text((852, ah_y), line, font=font_anime, fill=ivory)
+            ah_y += 24
     else:
-        draw_role_pills(draw, role_anime_items, start_x=852, start_y=229, max_x=1198, font=assets["font_pill"], box_height=78)
+        draw_role_pills(draw, role_anime, start_x=852, start_y=230, max_x=1198, font=font_pill, box_height=76)
 
     # --- F. Kotak Biodata Intro ---
     if bio_lines:
         wrapped_bio = []
         for paragraph in bio_lines:
-            wrapped_bio.extend(textwrap.wrap(paragraph, width=48) or [""])
+            wrapped_bio.extend(textwrap.wrap(paragraph, width=54) or [""])
 
-        bio_y = 394
+        bio_y = 396
         for line in wrapped_bio[:3]:
-            draw.text((444, bio_y), line, font=assets["font_bio"], fill=ivory)
-            bio_y += 30
+            draw.text((444, bio_y), line, font=font_bio, fill=ivory)
+            bio_y += 28
     else:
-        draw.text((444, 394), "Member resmi AMBANIMESQD.", font=assets["font_bio"], fill=soft_gray)
+        draw.text((444, 396), "Member resmi AMBANIMESQD.", font=font_bio, fill=soft_gray)
 
     # --- G. 3 Kotak Bawah (Umur/Zodiak, Waifu/Husbu, Nomor Member) ---
-    draw.text((444, 575), umur_zodiak[:16], font=assets["font_val"], fill=ivory)
-    draw.text((715, 575), waifu_husbu[:16], font=assets["font_val"], fill=ivory)
-    draw.text((986, 575), f"Member #{member_number:03d}", font=assets["font_val"], fill=ivory)
+    draw.text((444, 576), umur_zodiak[:18], font=font_val, fill=ivory)
+    draw.text((715, 576), waifu_husbu[:18], font=font_val, fill=ivory)
+    draw.text((986, 576), f"Member #{member_number:03d}", font=font_val, fill=ivory)
 
-    # --- H. Perkecil halus ke 960x540 & simpan JPEG tajam (~100 KB) ---
-    final_img = base.resize(CARD_OUTPUT_SIZE, RESAMPLE_LANCZOS).convert("RGB")
     output = io.BytesIO()
-    final_img.save(
-        output,
-        format="JPEG",
-        quality=88,
-        subsampling=0,
-        optimize=True,
-        progressive=True
-    )
+    base.save(output, format="PNG")
     output.seek(0)
     return output
 
 
-async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
-    avatar_bytes = await member.display_avatar.replace(size=256, format="png").read()
-    display_name = clean_display_name(member.display_name, member.name)
-    joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
-
-    role_kartu_items = [
-        (clean_role_name(r.name), r.color.to_rgb())
-        for r in reversed(member.roles)
-        if any(k in r.name.upper() for k in KARTU_KEYWORDS)
-    ]
-    role_anime_items = [
-        (clean_role_name(r.name), r.color.to_rgb())
-        for r in reversed(member.roles)
-        if any(k in r.name.upper() for k in ANIME_KEYWORDS)
-    ]
-
-    return await asyncio.to_thread(
-        _render_id_card_sync,
-        member.id,
-        display_name,
-        member.name,
-        joined_str,
-        avatar_bytes,
-        role_kartu_items,
-        role_anime_items,
-        data
-    )
-
-
-# 8. Formulir Pop-up (Modal) Intro
+# 7. Formulir Pop-up (Modal) Intro
 class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
     asal = discord.ui.TextInput(label="Asal / Domisili", placeholder="Contoh: Jawa Tengah / Jakarta", max_length=25)
     gender = discord.ui.TextInput(label="Gender", placeholder="Contoh: Pria / Wanita / Cowok / Cewek", max_length=20)
@@ -450,14 +349,11 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
                 roles_to_remove.append(male_role)
 
         # Terapkan perubahan role ke member
-        roles_changed = False
         try:
             if roles_to_add:
                 await member.add_roles(*roles_to_add, reason="Selesai mengisi intro")
-                roles_changed = True
             if roles_to_remove:
                 await member.remove_roles(*roles_to_remove, reason="Update gender intro")
-                roles_changed = True
         except discord.Forbidden:
             print(
                 f"PERINGATAN: Bot gagal mengatur role untuk {member.display_name}. "
@@ -466,24 +362,25 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
         except Exception as e:
             print(f"Error saat mengatur role: {e}")
 
-        # Hanya fetch ulang member jika role benar-benar berubah agar lebih cepat
-        if roles_changed:
-            try:
-                member = await interaction.guild.fetch_member(member.id)
-            except Exception:
-                pass
+        # Ambil data member terbaru dari Discord agar role yang baru masuk langsung tampil di kartu pertama
+        try:
+            member = await interaction.guild.fetch_member(member.id)
+        except Exception:
+            pass
 
-        # Simpan data ke database
-        member_number = save_member_data(
-            member.id, self.asal.value, self.gender.value,
-            self.umur_zodiak.value, self.waifu_husbu.value, self.biodata.value
+        # Simpan data ke Supabase (termasuk avatar & role kartu untuk ditampilkan di web)
+        card_roles = get_member_card_roles(member)
+        member_number = await save_member_data(
+            member, self.asal.value, self.gender.value,
+            self.umur_zodiak.value, self.waifu_husbu.value, self.biodata.value,
+            card_roles
         )
 
         # Render ID Card
         data = (member_number, self.asal.value, self.gender.value,
                 self.umur_zodiak.value, self.waifu_husbu.value, self.biodata.value)
         card_buffer = await generate_id_card(member, data)
-        file = discord.File(fp=card_buffer, filename=f"ktp_{member.id}.jpg")
+        file = discord.File(fp=card_buffer, filename=f"ktp_{member.id}.png")
 
         role_text = ", ".join(f"**{r}**" for r in role_info) if role_info else "member"
 
@@ -502,7 +399,7 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
             await interaction.followup.send("ID Card berhasil dibuat!", file=file, ephemeral=True)
 
 
-# 9. Tombol Permanen (tetap aktif meski bot restart)
+# 8. Tombol Permanen (tetap aktif meski bot restart)
 class IntroButtonView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -517,14 +414,13 @@ class IntroButtonView(discord.ui.View):
         await interaction.response.send_modal(IntroModal())
 
 
-# 10. Inisialisasi Bot (Status Activity Polos Permanen + Load Cog Surat)
+# 9. Inisialisasi Bot (Supabase Pool + Status Activity Polos + Cog Surat)
 class AmbanimesqdBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True
         intents.message_content = True
 
-        # Status activity permanen tanpa emoji (don't clear selama bot online)
         activity = discord.CustomActivity(name="•/ktp •/surat •AMBANIMESQD")
 
         super().__init__(
@@ -535,10 +431,16 @@ class AmbanimesqdBot(commands.Bot):
         )
 
     async def setup_hook(self):
+        await init_db_pool()
+        print("Koneksi Supabase berhasil diinisialisasi!")
         self.add_view(IntroButtonView())
         await self.load_extension("cogs.surat")
         print("Cog cogs.surat berhasil dimuat!")
         await self.tree.sync()
+
+    async def close(self):
+        await close_db_pool()
+        await super().close()
 
     async def on_ready(self):
         print(f"Bot berhasil online sebagai {self.user}!")
@@ -547,52 +449,15 @@ class AmbanimesqdBot(commands.Bot):
 bot = AmbanimesqdBot()
 
 
-# Event: Sapa otomatis saat member baru join di channel public-chat
+# Event: Sapa otomatis saat member baru join
 @bot.event
 async def on_member_join(member: discord.Member):
-    if member.bot:
-        return
-
-    public_ch = member.guild.get_channel(PUBLIC_CHAT_ID)
-    if not public_ch:
-        return
-
-    rules_ch = member.guild.get_channel(RULES_CHANNEL_ID)
     intro_ch = member.guild.get_channel(INTRO_CHANNEL_ID)
-    ktp_ch = member.guild.get_channel(KTP_CHANNEL_ID)
-
-    rules_mention = rules_ch.mention if rules_ch else "#rules"
-    intro_mention = intro_ch.mention if intro_ch else "#intro"
-    ktp_mention = ktp_ch.mention if ktp_ch else "#id-card"
-
-    welcomes = [
-        (
-            f"Selamat datang di **AMBANIMESQD**, {member.mention}. Senang melihat wajah baru singgah di sini. "
-            f"Sebelum ikut larut dalam obrolan, sempatkan sejenak membaca panduan singkat di {rules_mention}, "
-            f"lalu mampir ke {intro_mention} untuk memperkenalkan diri sekaligus menerbitkan Kartu Identitas resmimu. "
-            f"Begitu selesai, kartumu bisa langsung dilihat di {ktp_mention}. Semoga betah di sini!"
-        ),
-        (
-            f"Halo {member.mention}, selamat bergabung bersama **AMBANIMESQD**. Agar semuanya terasa nyaman, "
-            f"silakan luangkan waktu sebentar untuk menengok {rules_mention}, kemudian lengkapi formulir perkenalan di {intro_mention}. "
-            f"Setelah itu, Kartu Identitas pribadimu akan otomatis terbit dan dapat langsung kamu cek di {ktp_mention}. "
-            f"Jangan sungkan untuk ikut mengobrol di sini, ya."
-        ),
-        (
-            f"Satu lagi tamu baru tiba di ruang obrolan—selamat datang, {member.mention}! Sebagai langkah awal di **AMBANIMESQD**, "
-            f"silakan simak aturan main kita di {rules_mention} dan isi formulir perkenalan di {intro_mention} untuk mencetak Kartu Identitas resmimu. "
-            f"Hasil kartunya nanti langsung tersedia di {ktp_mention}. Selamat menikmati suasana di sini!"
-        ),
-        (
-            f"Selamat datang, {member.mention}, terima kasih sudah bergabung dengan **AMBANIMESQD**. Biar makin akrab, "
-            f"yuk baca sebentar ketentuan di {rules_mention}, lalu lanjutkan dengan mengisi perkenalan di {intro_mention}. "
-            f"Kartu Identitas resmimu akan otomatis dibuat dan bisa langsung dicek di {ktp_mention}. "
-            f"Silakan santai dan bergabung di obrolan!"
+    if intro_ch:
+        await intro_ch.send(
+            f"Selamat datang {member.mention} di **AMBANIMESQD**! "
+            f"Silakan baca rules lalu klik tombol **Isi Intro & Buat ID Card** di channel ini untuk membuka akses server."
         )
-    ]
-
-    welcome_text = pick_reply("welcome", welcomes)
-    await public_ch.send(welcome_text)
 
 
 # Event: Auto-reply fitur intro/kartu (Embed) + sapaan ramah & waktu/libur (teks reply biasa)
@@ -638,10 +503,9 @@ async def on_message(message: discord.Message):
         await message.reply(embed=embed, mention_author=False)
         return
 
-    # --- B. Auto-reply Teks Biasa (Berlaku untuk semua role: member, mod, admin, owner) ---
+    # --- B. Auto-reply Teks Biasa (Berlaku untuk semua role) ---
     if message.channel.id in CASUAL_IGNORED_CHANNELS:
         return
-    # Cegah balasan ganda jika pesan juga memicu auto-reply surat/confess di cogs/surat.py
     if re.search(r"\b(surat|confess)\b", content, re.IGNORECASE):
         return
 
@@ -697,7 +561,6 @@ async def on_message(message: discord.Message):
     if not category:
         return
 
-    # Terapkan jeda ringan untuk non-admin agar obrolan tetap nyaman dan tidak spam
     is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
     now = time.time()
     cd_key = (message.author.id, category)
@@ -729,12 +592,12 @@ async def setup_intro(ctx: commands.Context):
     await ctx.send(embed=embed, view=IntroButtonView())
 
 
-# Perintah Slash: /ktp untuk melihat atau memperbarui tampilan role di ID Card
+# Perintah Slash: /ktp untuk melihat atau memperbarui tampilan role & avatar di ID Card
 @bot.tree.command(name="ktp", description="Tampilkan Kartu Identitas AMBANIMESQD milikmu atau member lain")
 @app_commands.describe(member="Pilih member (kosongkan untuk melihat KTP sendiri)")
 async def ktp_command(interaction: discord.Interaction, member: discord.Member = None):
     target = member or interaction.user
-    data = get_member_data(target.id)
+    data = await get_member_data(target.id)
     if not data:
         await interaction.response.send_message(
             f"{target.mention} belum mengisi intro. Silakan isi lewat tombol di channel intro dulu!",
@@ -743,8 +606,9 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
         return
 
     await interaction.response.defer()
+    await sync_member_profile(target, get_member_card_roles(target))
     card_buffer = await generate_id_card(target, data)
-    file = discord.File(fp=card_buffer, filename=f"ktp_{target.id}.jpg")
+    file = discord.File(fp=card_buffer, filename=f"ktp_{target.id}.png")
     await interaction.followup.send(
         content=f"🪪 **KARTU IDENTITAS AMBANIMESQD — {target.display_name}**",
         file=file
@@ -755,9 +619,4 @@ if __name__ == "__main__":
     if not TOKEN or TOKEN == "TEMPEL_TOKEN_BARU_KAMU_DI_SINI":
         print("ERROR: Token belum diisi di file .env!")
     else:
-        init_db()
-        try:
-            get_card_assets()
-        except Exception as e:
-            print(f"Peringatan preload aset ID Card: {e}")
         bot.run(TOKEN)
