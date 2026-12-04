@@ -112,11 +112,11 @@ async def save_member_data(
                         joined_at = COALESCE($10, joined_at),
                         updated_at = NOW()
                     WHERE user_id = $11
-                """, (
+                """,
                     member.name, member.display_name, avatar_url,
                     asal, gender, umur_zodiak, waifu_husbu, biodata,
                     roles_str, member.joined_at, member.id
-                ))
+                )
                 return existing_num
 
             next_number = await conn.fetchval(
@@ -128,10 +128,10 @@ async def save_member_data(
                     asal, gender, umur_zodiak, waifu_husbu, biodata, roles, joined_at
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-            """, (
+            """,
                 member.id, next_number, member.name, member.display_name, avatar_url,
                 asal, gender, umur_zodiak, waifu_husbu, biodata, roles_str, member.joined_at
-            ))
+            )
             return next_number
 
 
@@ -159,7 +159,7 @@ async def get_member_data(user_id: int):
 
 
 async def sync_member_profile(member, roles_list: list[str]):
-    """Perbarui avatar, nama, dan role member di Supabase saat mereka menjalankan /ktp."""
+    """Perbarui avatar, nama, dan role member di Supabase saat mereka menjalankan /ktp atau !sync_web."""
     if not _pool:
         return
 
@@ -177,3 +177,12 @@ async def sync_member_profile(member, roles_list: list[str]):
                 updated_at = NOW()
             WHERE user_id = $6
         """, member.name, member.display_name, avatar_url, roles_str, member.joined_at, member.id)
+
+
+async def get_all_member_ids() -> list[int]:
+    """Mengambil seluruh user_id yang terdaftar di Supabase untuk sinkronisasi massal ke web."""
+    if not _pool:
+        return []
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch("SELECT user_id FROM members ORDER BY member_number ASC")
+    return [r["user_id"] for r in rows]

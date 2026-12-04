@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from utils.database import (
     close_db_pool,
+    get_all_member_ids,
     get_member_data,
     init_db_pool,
     save_member_data,
@@ -590,6 +591,30 @@ async def setup_intro(ctx: commands.Context):
         color=0xD4AF37
     )
     await ctx.send(embed=embed, view=IntroButtonView())
+
+
+# Perintah Admin: Sinkronisasi massal avatar, nama, & role seluruh member lama ke Supabase
+@bot.command(name="sync_web")
+@commands.has_permissions(administrator=True)
+async def sync_web_command(ctx: commands.Context):
+    if not ctx.guild:
+        return
+
+    msg = await ctx.send("⏳ Sedang menyinkronkan avatar, nama, dan role member ke Supabase...")
+    user_ids = await get_all_member_ids()
+    updated = 0
+
+    for uid in user_ids:
+        member = ctx.guild.get_member(uid)
+        if not member:
+            try:
+                member = await ctx.guild.fetch_member(uid)
+            except Exception:
+                continue
+        await sync_member_profile(member, get_member_card_roles(member))
+        updated += 1
+
+    await msg.edit(content=f"✅ Sinkronisasi selesai! **{updated}/{len(user_ids)}** profil member siap tampil di web.")
 
 
 # Perintah Slash: /ktp untuk melihat atau memperbarui tampilan role & avatar di ID Card
