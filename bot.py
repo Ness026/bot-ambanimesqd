@@ -54,6 +54,7 @@ ANIME_KEYWORDS = [
 last_reply_index = {
     "card": -1,
     "intro": -1,
+    "salam": -1,
     "sapa": -1,
     "pagi": -1,
     "siang": -1,
@@ -450,18 +451,7 @@ class AmbanimesqdBot(commands.Bot):
 bot = AmbanimesqdBot()
 
 
-# Event: Sapa otomatis saat member baru join
-@bot.event
-async def on_member_join(member: discord.Member):
-    intro_ch = member.guild.get_channel(INTRO_CHANNEL_ID)
-    if intro_ch:
-        await intro_ch.send(
-            f"Selamat datang {member.mention} di **AMBANIMESQD**! "
-            f"Silakan baca rules lalu klik tombol **Isi Intro & Buat ID Card** di channel ini untuk membuka akses server."
-        )
-
-
-# Event: Auto-reply fitur intro/kartu (Embed) + sapaan ramah & waktu/libur (teks reply biasa)
+# Event: Auto-reply fitur intro/kartu (Embed) + sapaan lengkap & waktu/libur (teks reply biasa)
 @bot.event
 async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
@@ -514,7 +504,7 @@ async def on_message(message: discord.Message):
     category = None
     options = []
 
-    if re.search(r"\b(libur|liburan)\b", content, re.IGNORECASE):
+    if re.search(r"\b(libur+|liburan+|weekend|akhir\s+pekan)\b", content, re.IGNORECASE):
         category = "libur"
         options = [
             f"Wah, lagi libur nih, {mention}? Kalau sedang punya waktu luang, jangan lupa mampir mengobrol atau gabung di voice channel **AMBANIMESQD** ya—suasananya selalu lebih seru kalau santai bareng.",
@@ -522,35 +512,48 @@ async def on_message(message: discord.Message):
             f"Selamat menikmati hari liburnya, {mention}! Kalau lagi santai dan bingung mau melakukan apa, ruang obrolan dan voice **AMBANIMESQD** selalu terbuka buat menemani waktu luangmu.",
             f"Wah, nikmatnya waktu libur ya, {mention}. Nanti kalau sedang senggang, jangan lupa singgah buat ngobrol atau ikut meramaikan voice di **AMBANIMESQD**—pasti makin seru kalau ada kamu di sana."
         ]
-    elif re.search(r"\bpagi+\b", content, re.IGNORECASE):
+    elif re.search(r"\b(assalamu'?alaikum|asalamualaikum|samlekum|mikum)\b", content, re.IGNORECASE):
+        category = "salam"
+        options = [
+            f"Waalaikumsalam, halo {mention}. Selamat datang kembali di ruang obrolan **AMBANIMESQD**—semoga harimu penuh berkah dan kelancaran.",
+            f"Waalaikumsalam {mention}, senang melihatmu hadir hari ini. Silakan duduk santai dan ikut meramaikan obrolan bersama teman-teman di sini.",
+            f"Waalaikumsalam, halo {mention}. Semoga kabarmu selalu sehat dan baik—ada cerita menarik yang ingin dibagikan hari ini?"
+        ]
+    elif re.search(r"\b(pagi+|morning+|ohayou?)\b", content, re.IGNORECASE):
         category = "pagi"
         options = [
             f"Selamat pagi, {mention}. Semoga harimu dimulai dengan tenang dan penuh energi baik—jangan lupa sarapan sebelum mulai beraktivitas ya.",
             f"Pagi, {mention}. Semoga semua urusan dan rencanamu hari ini dimudahkan dari awal hingga selesai. Semangat menjalani hari!",
             f"Selamat pagi, {mention}. Pagi yang tenang selalu cocok untuk memulai hari dengan baik—kalau ada waktu luang, mampir mengobrol santai di sini ya."
         ]
-    elif re.search(r"\bsiang+\b", content, re.IGNORECASE):
+    elif re.search(r"\b(siang+)\b", content, re.IGNORECASE):
         category = "siang"
         options = [
             f"Selamat siang, {mention}. Di tengah padatnya aktivitas, jangan lupa menyempatkan waktu sejenak untuk istirahat dan makan siang ya.",
             f"Siang, {mention}. Bagaimana harimu sejauh ini? Kalau butuh jeda sebentar biar pikiran kembali segar, ruang obrolan **AMBANIMESQD** selalu siap menemani.",
             f"Selamat siang, {mention}. Tetap jaga stamina dan jangan lupa minum air yang cukup supaya tetap fokus sampai sore nanti."
         ]
-    elif re.search(r"\bsore+\b", content, re.IGNORECASE):
+    elif re.search(r"\b(sore+)\b", content, re.IGNORECASE):
         category = "sore"
         options = [
             f"Selamat sore, {mention}. Semoga semua kesibukan hari ini berjalan lancar dan lelahmu perlahan terbayar menjelang senja.",
             f"Sore, {mention}. Waktunya mulai melambat sejenak dari rutinitas—kalau sedang santai, yuk ikut mengobrol ringan bareng warga **AMBANIMESQD**.",
             f"Selamat sore, {mention}. Semoga sisa harimu terasa lebih ringan dan menyenangkan. Jangan lupa istirahat setelah selesai beraktivitas ya."
         ]
-    elif re.search(r"\b(malam+|malem+)\b", content, re.IGNORECASE):
+    elif re.search(r"\b(malam+|malem+|konbanwa)\b", content, re.IGNORECASE):
         category = "malam"
         options = [
             f"Selamat malam, {mention}. Terima kasih sudah menjalani hari ini dengan baik. Kalau belum mengantuk, mari mengobrol santai dulu di sini sebelum beristirahat.",
             f"Malam, {mention}. Suasana malam memang paling pas untuk melepas penat—kalau sedang luang, silakan mampir ke chat atau sekadar bersantai di **AMBANIMESQD**.",
             f"Selamat malam, {mention}. Semoga malammu tenang dan nyaman. Jangan terlalu larut begadang, dan jaga kesehatan ya."
         ]
-    elif re.search(r"\b(h+a+l+o+|al+o+|hi+|hy+|hlo+|hola+)\b", content, re.IGNORECASE):
+    elif re.search(
+        r"\b(h+a+l+o+|h+e+l+o+|h+e+l+l+o+|a+l+o+|h+l+o+|h+o+l+a+|a+l+o+h+a+|"
+        r"h+i+|h+y+|h+a+i+|h+a+y+|h+e+i+|h+e+y+|"
+        r"w+o+i+|w+o+y+|w+e+i+|w+e+y+|o+i+|o+y+|u+y+|p+|permisi|punten|konnichiwa|yahallo)\b",
+        content,
+        re.IGNORECASE
+    ):
         category = "sapa"
         options = [
             f"Halo {mention}, senang melihatmu hadir hari ini. Semoga harimu berjalan lancar—kalau sedang santai, silakan ikut meramaikan obrolan di sini ya.",
