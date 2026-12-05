@@ -35,9 +35,9 @@ POSTBOX_CHANNEL_ID = int(os.getenv("POSTBOX_CHANNEL_ID", "0").strip() or "0")
 SURAT_CHANNEL_ID = int(os.getenv("SURAT_CHANNEL_ID", "0").strip() or "0")
 
 # Tautan resmi portal website AMBANIMESQD
-WEB_URL = "https://ambanimesqd.vercel.app/"
-MEMBER_WEB_URL = "https://ambanimesqd.vercel.app/member.html"
-VAULT_WEB_URL = "https://ambanimesqd.vercel.app/#bahan-edit"
+WEB_URL = "https://ambanimesqd.dpdns.org/"
+MEMBER_WEB_URL = "https://ambanimesqd.dpdns.org/member.html"
+VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/#bahan-edit"
 
 # Channel yang dilewati oleh auto-reply sapaan santai agar tetap bersih
 CASUAL_IGNORED_CHANNELS = {
@@ -471,7 +471,7 @@ class AmbanimesqdBot(commands.Bot):
         intents.members = True
         intents.message_content = True
 
-        activity = discord.CustomActivity(name="•/ktp •/surat •/web •ambanimesqd.vercel.app")
+        activity = discord.CustomActivity(name="•/ktp •/surat •/web •ambanimesqd.dpdns.org")
 
         super().__init__(
             command_prefix="!",
