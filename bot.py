@@ -34,6 +34,11 @@ LETTER_LOG_CHANNEL_ID = int(os.getenv("LETTER_LOG_CHANNEL_ID", "0").strip() or "
 POSTBOX_CHANNEL_ID = int(os.getenv("POSTBOX_CHANNEL_ID", "0").strip() or "0")
 SURAT_CHANNEL_ID = int(os.getenv("SURAT_CHANNEL_ID", "0").strip() or "0")
 
+# Tautan resmi portal website AMBANIMESQD
+WEB_URL = "https://ambanimesqd.vercel.app/"
+MEMBER_WEB_URL = "https://ambanimesqd.vercel.app/member.html"
+VAULT_WEB_URL = "https://ambanimesqd.vercel.app/#bahan-edit"
+
 # Channel yang dilewati oleh auto-reply sapaan santai agar tetap bersih
 CASUAL_IGNORED_CHANNELS = {
     ch_id for ch_id in (
@@ -54,6 +59,7 @@ ANIME_KEYWORDS = [
 last_reply_index = {
     "card": -1,
     "intro": -1,
+    "web": -1,
     "salam": -1,
     "sapa": -1,
     "pagi": -1,
@@ -63,7 +69,7 @@ last_reply_index = {
     "libur": -1
 }
 
-# Jeda ringan auto-reply sapaan santai per (user_id, kategori) agar tidak spam
+# Jeda ringan auto-reply per (user_id, kategori) agar tidak spam
 CHAT_REPLY_COOLDOWN = 60  # detik
 chat_reply_cooldowns: dict[tuple[int, str], float] = {}
 
@@ -73,6 +79,41 @@ def pick_reply(category: str, options: list[str]) -> str:
     idx = random.choice(available) if available else 0
     last_reply_index[category] = idx
     return options[idx]
+
+
+# Tombol Tautan Website Resmi AMBANIMESQD
+class WebLinkView(discord.ui.View):
+    def __init__(self):
+        super().__init__()
+        self.add_item(discord.ui.Button(
+            label="Buka Website",
+            emoji="🌐",
+            style=discord.ButtonStyle.link,
+            url=WEB_URL
+        ))
+        self.add_item(discord.ui.Button(
+            label="Direktori Member",
+            emoji="🪪",
+            style=discord.ButtonStyle.link,
+            url=MEMBER_WEB_URL
+        ))
+        self.add_item(discord.ui.Button(
+            label="Gudang Bahan Edit",
+            emoji="📁",
+            style=discord.ButtonStyle.link,
+            url=VAULT_WEB_URL
+        ))
+
+
+class MemberDirectoryView(discord.ui.View):
+    def __init__(self):
+        super().__init__()
+        self.add_item(discord.ui.Button(
+            label="Lihat Kartu di Direktori Web",
+            emoji="🌐",
+            style=discord.ButtonStyle.link,
+            url=MEMBER_WEB_URL
+        ))
 
 
 # 2. Deteksi otomatis berbagai variasi penulisan gender
@@ -394,11 +435,18 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
                 file=file
             )
             await interaction.followup.send(
-                f"Intro berhasil disimpan! Role {role_text} sudah aktif dan ID Card kamu dikirim ke {ktp_channel.mention}.",
+                f"Intro berhasil disimpan! Role {role_text} sudah aktif, ID Card dikirim ke {ktp_channel.mention}, "
+                f"dan profilmu sudah tayang di portal web resmi.",
+                view=MemberDirectoryView(),
                 ephemeral=True
             )
         else:
-            await interaction.followup.send("ID Card berhasil dibuat!", file=file, ephemeral=True)
+            await interaction.followup.send(
+                "ID Card berhasil dibuat dan profilmu sudah tayang di portal web resmi!",
+                file=file,
+                view=MemberDirectoryView(),
+                ephemeral=True
+            )
 
 
 # 8. Tombol Permanen (tetap aktif meski bot restart)
@@ -423,7 +471,7 @@ class AmbanimesqdBot(commands.Bot):
         intents.members = True
         intents.message_content = True
 
-        activity = discord.CustomActivity(name="•/ktp •/surat •AMBANIMESQD")
+        activity = discord.CustomActivity(name="•/ktp •/surat •/web •ambanimesqd.vercel.app")
 
         super().__init__(
             command_prefix="!",
@@ -451,7 +499,7 @@ class AmbanimesqdBot(commands.Bot):
 bot = AmbanimesqdBot()
 
 
-# Event: Auto-reply fitur intro/kartu (Embed) + sapaan lengkap & waktu/libur (teks reply biasa)
+# Event: Auto-reply fitur intro/kartu/website (Embed) + sapaan lengkap & waktu/libur (teks reply biasa)
 @bot.event
 async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
@@ -477,7 +525,7 @@ async def on_message(message: discord.Message):
 
         if has_card_kw:
             card_replies = [
-                f"Ingin memiliki Kartu Identitas resmi **AMBANIMESQD**? Lengkapi formulir perkenalanmu di {intro_mention}, dan kartumu akan langsung terbit di {ktp_mention}.",
+                f"Ingin memiliki Kartu Identitas resmi **AMBANIMESQD**? Lengkapi formulir perkenalanmu di {intro_mention}, dan kartumu akan langsung terbit di {ktp_mention} serta tampil di direktori web.",
                 f"Kartu Identitas dicetak secara otomatis setelah registrasi selesai. Silakan menuju {intro_mention} untuk mengisi data diri, lalu cek hasil kartumu di {ktp_mention}.",
                 f"Untuk mendapatkan Kartu Identitas beserta role resmimu, cukup isi formulir singkat di {intro_mention}. Setelahnya, kartumu dapat langsung dilihat di {ktp_mention}."
             ]
@@ -491,10 +539,36 @@ async def on_message(message: discord.Message):
             reply_text = pick_reply("intro", intro_replies)
 
         embed = discord.Embed(description=reply_text, color=0xD4AF37)
-        await message.reply(embed=embed, mention_author=False)
+        await message.reply(embed=embed, view=MemberDirectoryView(), mention_author=False)
         return
 
-    # --- B. Auto-reply Teks Biasa (Berlaku untuk semua role) ---
+    # --- B. Auto-reply Embed untuk Website, Preset CC, & Gudang Bahan Edit ---
+    if re.search(
+        r"\b(web|website|portal|bahan\s+edit|mentahan|preset|colour\s+grading|color\s+grading)\b",
+        content,
+        re.IGNORECASE
+    ):
+        is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
+        now = time.time()
+        cd_key = (message.author.id, "web")
+        if not is_admin and (now - chat_reply_cooldowns.get(cd_key, 0) < CHAT_REPLY_COOLDOWN):
+            return
+        chat_reply_cooldowns[cd_key] = now
+
+        web_replies = [
+            f"Kunjungi portal resmi **AMBANIMESQD** di {WEB_URL} untuk melihat direktori KTP member, mengunduh preset *colour grading* & mentahan 60FPS gratis, serta membaca panduan editing.",
+            f"Seluruh aset editing (preset CC, raw scene 60FPS, SFX, font) dan kartu identitas member resmi tersedia di website **AMBANIMESQD**: {WEB_URL}",
+            f"Ingin cek direktori member atau mencari bahan edit anime gratis? Langsung kunjungi website resmi **AMBANIMESQD** melalui tombol di bawah atau buka {WEB_URL}."
+        ]
+        embed = discord.Embed(
+            title="🌐 Portal Resmi AMBANIMESQD",
+            description=pick_reply("web", web_replies),
+            color=0xD4AF37
+        )
+        await message.reply(embed=embed, view=WebLinkView(), mention_author=False)
+        return
+
+    # --- C. Auto-reply Teks Biasa (Berlaku untuk semua role) ---
     if message.channel.id in CASUAL_IGNORED_CHANNELS:
         return
     if re.search(r"\b(surat|confess)\b", content, re.IGNORECASE):
@@ -589,7 +663,7 @@ async def setup_intro(ctx: commands.Context):
             "Klik tombol di bawah ini untuk mengisi formulir intro.\n"
             "Setelah selesai, bot akan otomatis:\n"
             "• Memberikan role **♧ CLUB** & role **Gender**\n"
-            "• Mencetak **Kartu Identitas AMBANIMESQD** milikmu"
+            "• Mencetak **Kartu Identitas AMBANIMESQD** & menayangkannya di website"
         ),
         color=0xD4AF37
     )
@@ -620,6 +694,23 @@ async def sync_web_command(ctx: commands.Context):
     await msg.edit(content=f"✅ Sinkronisasi selesai! **{updated}/{len(user_ids)}** profil member siap tampil di web.")
 
 
+# Perintah Slash: /web untuk mengarahkan member ke portal website resmi AMBANIMESQD
+@bot.tree.command(name="web", description="Buka portal website resmi AMBANIMESQD, direktori KTP, dan gudang bahan edit")
+async def web_command(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="🌐 AMBANIMESQD OFFICIAL PORTAL",
+        description=(
+            f"Jelajahi markas digital resmi **AMBANIMESQD Community** di {WEB_URL}:\n\n"
+            "• **Direktori Member:** Lihat profil & Kartu Identitas seluruh member resmi.\n"
+            "• **Editing Vault Gratis:** Unduh preset *colour grading* (CC), mentahan anime 60FPS, SFX, dan font.\n"
+            "• **Panduan & Galeri:** Baca tutorial editing TikTok, peraturan komunitas, dan arsip poster."
+        ),
+        color=0xD4AF37
+    )
+    embed.set_footer(text="AMBANIMESQD • Est. 08-02-25")
+    await interaction.response.send_message(embed=embed, view=WebLinkView())
+
+
 # Perintah Slash: /ktp untuk melihat atau memperbarui tampilan role & avatar di ID Card
 @bot.tree.command(name="ktp", description="Tampilkan Kartu Identitas AMBANIMESQD milikmu atau member lain")
 @app_commands.describe(member="Pilih member (kosongkan untuk melihat KTP sendiri)")
@@ -639,7 +730,8 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
     file = discord.File(fp=card_buffer, filename=f"ktp_{target.id}.png")
     await interaction.followup.send(
         content=f"🪪 **KARTU IDENTITAS AMBANIMESQD — {target.display_name}**",
-        file=file
+        file=file,
+        view=MemberDirectoryView()
     )
 
 
