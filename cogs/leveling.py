@@ -7,6 +7,11 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+try:
+    from utils.database import sync_member_profile
+except ImportError:
+    sync_member_profile = None
+
 DB_PATH = "database.db"
 
 # Cooldown XP per user (detik) di RAM agar SQLite sangat ringan di 1 vCPU
@@ -15,6 +20,9 @@ _user_cooldowns: dict[int, float] = {}
 
 # Tingkatan level yang otomatis mendapat Role khusus
 MILESTONE_LEVELS = [1, 5, 10, 20, 30, 50]
+
+# Kata kunci role kartu untuk sinkronisasi ke direktori website
+KARTU_KEYWORDS = ["KING", "QUEEN", "JACK", "SPADE", "DIAMOND", "HEART", "CLUB"]
 
 TRACK_META = {
     "wibu": {"label": "Wibu", "emoji": "🌸", "color": discord.Color.from_rgb(216, 168, 90)},
@@ -132,56 +140,100 @@ def strip_existing_tag(display_name: str) -> str:
     ).strip()
 
 
-async def update_member_badge_and_role(member: discord.Member, track: str, new_level: int, stats: dict):
-    """Memperbarui tag logo level di sebelah nickname & memasang role milestone ber-emoji."""
-    # 1. Update Nickname: "Nama [🌸 Lv.1]" (Maksimal 32 karakter sesuai batas Discord)
-    if stats.get("show_nick", 1) == 1 and member.id != member.guild.owner_id:
-        top_track, top_lvl = get_highest_track(stats)
-        top_emoji = TRACK_META[top_track]["emoji"]
-        tag = f" [{top_emoji} Lv.{top_lvl}]"
-        base_name = strip_existing_tag(member.display_name)
-        max_base_len = 32 - len(tag)
-        trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
-        new_nick = f"{trimmed_base}{tag}"
+def build_tagged_nickname(member: discord.Member, stats: dict) -> str:
+    """Menyusun format nama tampilan 'Nama [🌸 Lv.1]' (maksimal 32 karakter)."""
+    top_track, top_lvl = get_highest_track(stats)
+    top_emoji = TRACK_META[top_track]["emoji"]
+    tag = f" [{top_emoji} Lv.{top_lvl}]"
+    base_name = strip_existing_tag(member.display_name)
+    max_base_len = 32 - len(tag)
+    trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
+    return f"{trimmed_base}{tag}"
 
-        if member.nick != new_nick:
-            try:
-                await member.edit(nick=new_nick, reason="Auto-update Level Badge")
-            except discord.Forbidden:
-                pass
+
+def clean_role_for_web(name: str) -> str:
+    cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
+    cleaned = cleaned.replace("•", "").strip(" -•|")
+    return cleaned if cleaned else name.strip()
+
+
+def collect_web_roles(member: discord.Member) -> list[str]:
+    """Ambil role kartu + role level aktif untuk disinkronkan ke direktori member website."""
+    card_roles = [
+        clean_role_for_web(r.name)
+        for r in reversed(member.roles)
+        if any(k in r.name.upper() for k in KARTU_KEYWORDS)
+    ]
+    level_roles = [
+        clean_role_for_web(r.name)
+        for r in reversed(member.roles)
+        if re.search(r"(?:Wibu|Creator|Gaming)\s+Lv\.\s*\d+", r.name, re.IGNORECASE)
+    ]
+    combined = []
+    for item in card_roles + level_roles:
+        if item and item not in combined:
+            combined.append(item)
+    return combined
+
+
+async def sync_to_website_directory(member: discord.Member):
+    """Perbarui profil & role member di Supabase agar direktori website selalu sinkron."""
+    if sync_member_profile is None:
+        return
+    try:
+        refreshed = member.guild.get_member(member.id) or member
+        await sync_member_profile(refreshed, collect_web_roles(refreshed))
+    except Exception:
+        pass
+
+
+async def update_member_badge_and_role(member: discord.Member, track: str, new_level: int, stats: dict) -> tuple[bool, str]:
+    """Memperbarui tag logo level di sebelah nickname, memasang role milestone, & sinkron ke web."""
+    nick_updated = True
+    new_nick = build_tagged_nickname(member, stats)
+
+    # 1. Update Nickname untuk semua (Member, Moderator, Admin, & Owner)
+    if stats.get("show_nick", 1) == 1 and member.display_name != new_nick:
+        try:
+            await member.edit(nick=new_nick, reason="Auto-update Level Badge")
+        except discord.Forbidden:
+            nick_updated = False
 
     # 2. Pasang Role Milestone dengan logo emoji: "🌸 Wibu Lv. 1"
     eligible_milestones = [m for m in MILESTONE_LEVELS if m <= new_level]
-    if not eligible_milestones:
-        return
+    if eligible_milestones:
+        target_milestone = max(eligible_milestones)
+        label = TRACK_META[track]["label"]
+        track_emoji = TRACK_META[track]["emoji"]
+        target_role_name = f"{track_emoji} {label} Lv. {target_milestone}"
 
-    target_milestone = max(eligible_milestones)
-    label = TRACK_META[track]["label"]
-    track_emoji = TRACK_META[track]["emoji"]
-    target_role_name = f"{track_emoji} {label} Lv. {target_milestone}"
+        target_role = discord.utils.get(member.guild.roles, name=target_role_name)
+        if not target_role:
+            try:
+                target_role = await member.guild.create_role(
+                    name=target_role_name,
+                    color=TRACK_META[track]["color"],
+                    reason="Auto-create AMBANIMESQD Level Role",
+                )
+            except discord.Forbidden:
+                target_role = None
 
-    target_role = discord.utils.get(member.guild.roles, name=target_role_name)
-    if not target_role:
-        try:
-            target_role = await member.guild.create_role(
-                name=target_role_name,
-                color=TRACK_META[track]["color"],
-                reason="Auto-create AMBANIMESQD Level Role",
-            )
-        except discord.Forbidden:
-            return
+        if target_role:
+            old_roles = [
+                r for r in member.roles
+                if f"{label} Lv. " in r.name and r.id != target_role.id
+            ]
+            try:
+                if old_roles:
+                    await member.remove_roles(*old_roles, reason="Naik tingkat role level")
+                if target_role not in member.roles:
+                    await member.add_roles(target_role, reason="Mencapai milestone level")
+            except discord.Forbidden:
+                pass
 
-    old_roles = [
-        r for r in member.roles
-        if f"{label} Lv. " in r.name and r.id != target_role.id
-    ]
-    try:
-        if old_roles:
-            await member.remove_roles(*old_roles, reason="Naik tingkat role level")
-        if target_role not in member.roles:
-            await member.add_roles(target_role, reason="Mencapai milestone level")
-    except discord.Forbidden:
-        pass
+    # 3. Sinkronkan perubahan nickname & role ke Supabase (Direktori Member Web)
+    await sync_to_website_directory(member)
+    return nick_updated, new_nick
 
 
 class LevelingCog(commands.Cog):
@@ -230,22 +282,27 @@ class LevelingCog(commands.Cog):
         track_emoji = TRACK_META[track]["emoji"]
         track_label = TRACK_META[track]["label"]
         has_track_emoji_role = any(r.name.startswith(f"{track_emoji} {track_label} Lv. ") for r in message.author.roles)
-        has_emoji_tag = bool(re.search(r"\[(?:🌸|🎬|🎮)\s+Lv\.\d+\]$", message.author.display_name))
-        need_nick_sync = (not has_emoji_tag) and (stats["show_nick"] == 1) and (message.author.id != message.guild.owner_id)
 
+        top_track, top_lvl = get_highest_track(stats)
+        expected_tag = f"[{TRACK_META[top_track]['emoji']} Lv.{top_lvl}]"
+        need_nick_sync = (stats["show_nick"] == 1) and (not message.author.display_name.endswith(expected_tag))
+
+        nick_updated = True
+        new_nick = build_tagged_nickname(message.author, stats)
         if leveled_up or need_nick_sync or not has_track_emoji_role:
-            await update_member_badge_and_role(message.author, track, current_lvl, stats)
+            nick_updated, new_nick = await update_member_badge_and_role(message.author, track, current_lvl, stats)
 
         if leveled_up:
             meta = TRACK_META[track]
-            embed = discord.Embed(
-                description=(
-                    f"{meta['emoji']} **LEVEL UP!** {message.author.mention} naik ke "
-                    f"**{meta['label']} Lv. {current_lvl}**!\n"
-                    f"Terus aktif di server untuk membuka gelar & role berikutnya."
-                ),
-                color=meta["color"],
+            desc = (
+                f"{meta['emoji']} **LEVEL UP!** {message.author.mention} naik ke "
+                f"**{meta['label']} Lv. {current_lvl}**!\n"
+                f"Terus aktif di server untuk membuka gelar & role berikutnya."
             )
+            if not nick_updated and stats["show_nick"] == 1:
+                desc += f"\n\n👑 *Khusus Server Owner, salin nickname barumu:* `{new_nick}`"
+
+            embed = discord.Embed(description=desc, color=meta["color"])
             await message.channel.send(embed=embed, delete_after=15)
 
     @app_commands.command(name="level", description="Cek level Wibu, Creator, dan Gaming kamu atau member lain")
@@ -322,18 +379,28 @@ class LevelingCog(commands.Cog):
         with sqlite3.connect(DB_PATH) as conn:
             conn.execute("UPDATE user_levels SET show_nick = ? WHERE user_id = ?", (new_val, interaction.user.id))
 
-        if new_val == 0 and interaction.user.id != interaction.guild.owner_id:
+        if new_val == 0:
             clean = strip_existing_tag(interaction.user.display_name)
             try:
                 await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag level")
+                await sync_to_website_directory(interaction.user)
+                return await interaction.response.send_message("🔕 Tag level di sebelah namamu disembunyikan.", ephemeral=True)
             except discord.Forbidden:
-                pass
-            return await interaction.response.send_message("🔕 Tag level di sebelah namamu disembunyikan.", ephemeral=True)
+                return await interaction.response.send_message(
+                    f"🔕 Tag level dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
+                    ephemeral=True,
+                )
 
         stats["show_nick"] = 1
         top_track, top_lvl = get_highest_track(stats)
-        await update_member_badge_and_role(interaction.user, top_track, top_lvl, stats)
-        await interaction.response.send_message("🔔 Tag level di sebelah namamu diaktifkan kembali!", ephemeral=True)
+        nick_updated, new_nick = await update_member_badge_and_role(interaction.user, top_track, top_lvl, stats)
+        if nick_updated:
+            await interaction.response.send_message("🔔 Tag level di sebelah namamu diaktifkan kembali!", ephemeral=True)
+        else:
+            await interaction.response.send_message(
+                f"🔔 Tag level diaktifkan! Khusus Server Owner, salin nickname ini ke profil servermu: `{new_nick}`",
+                ephemeral=True,
+            )
 
     @app_commands.command(name="set-channel-xp", description="[Admin] Atur kategori XP untuk channel ini")
     @app_commands.default_permissions(administrator=True)
