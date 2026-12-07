@@ -239,12 +239,15 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
     nick_updated = True
     new_nick = build_tagged_nickname(member, stats)
 
-    # 1. Update Nickname untuk semua (Member, Moderator, Admin)
+    # 1. Update Nickname untuk member selain Server Owner (Discord melarang bot mengubah nick Owner)
     if stats.get("show_nick", 1) == 1 and member.display_name != new_nick:
-        try:
-            await member.edit(nick=new_nick, reason="Auto-update Rank Badge")
-        except discord.Forbidden:
+        if member.id == member.guild.owner_id:
             nick_updated = False
+        else:
+            try:
+                await member.edit(nick=new_nick, reason="Auto-update Rank Badge")
+            except Exception:
+                nick_updated = False
 
     # 2. Pasang Role Pangkat sesuai level: contoh "🌸 Wibu Pemula", "🎬 Kreator Magang", "🎮 Gamer Sepuh"
     meta = TRACK_META[track]
@@ -262,7 +265,7 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
                 color=meta["color"],
                 reason="Auto-create AMBANIMESQD Rank Tier Role",
             )
-        except discord.Forbidden:
+        except Exception:
             target_role = None
 
     if target_role:
@@ -280,7 +283,7 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
                 await member.remove_roles(*old_roles, reason="Naik tingkat pangkat role")
             if target_role not in member.roles:
                 await member.add_roles(target_role, reason="Mencapai pangkat level baru")
-        except discord.Forbidden:
+        except Exception:
             pass
 
     # 3. Sinkronkan perubahan nickname & role ke Supabase (Direktori Member Web)
@@ -327,7 +330,12 @@ async def grant_xp_to_member(
 
     top_track, top_lvl = get_highest_track(stats)
     expected_tag = f"[{TRACK_META[top_track]['emoji']} {get_full_rank_name(top_track, top_lvl)}]"
-    need_nick_sync = (stats["show_nick"] == 1) and (not member.display_name.endswith(expected_tag))
+    is_owner = member.id == member.guild.owner_id
+    need_nick_sync = (
+        not is_owner
+        and stats["show_nick"] == 1
+        and not member.display_name.endswith(expected_tag)
+    )
 
     nick_updated = True
     new_nick = build_tagged_nickname(member, stats)
@@ -356,7 +364,7 @@ async def grant_xp_to_member(
         embed = discord.Embed(description=desc, color=meta["color"])
         try:
             await notify_channel.send(embed=embed, delete_after=22)
-        except (discord.Forbidden, discord.HTTPException):
+        except Exception:
             pass
 
 
@@ -394,14 +402,17 @@ class LevelingCog(commands.Cog):
 
                 track = detect_channel_track(vc)
                 for member in active_listeners:
-                    xp_gain = random.randint(15, 25)
-                    await grant_xp_to_member(
-                        member,
-                        track=track,
-                        xp_gain=xp_gain,
-                        notify_channel=vc,
-                        source_label="voice",
-                    )
+                    try:
+                        xp_gain = random.randint(15, 25)
+                        await grant_xp_to_member(
+                            member,
+                            track=track,
+                            xp_gain=xp_gain,
+                            notify_channel=vc,
+                            source_label="voice",
+                        )
+                    except Exception:
+                        pass
 
     @voice_xp_loop.before_loop
     async def before_voice_xp_loop(self):
@@ -507,15 +518,22 @@ class LevelingCog(commands.Cog):
         with sqlite3.connect(DB_PATH) as conn:
             conn.execute("UPDATE user_levels SET show_nick = ? WHERE user_id = ?", (new_val, interaction.user.id))
 
+        is_owner = interaction.guild is not None and interaction.user.id == interaction.guild.owner_id
+
         if new_val == 0:
             clean = strip_existing_tag(interaction.user.display_name)
+            if is_owner:
+                return await interaction.response.send_message(
+                    f"🔕 Tag pangkat dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
+                    ephemeral=True,
+                )
             try:
                 await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag pangkat")
                 await sync_to_website_directory(interaction.user)
                 return await interaction.response.send_message("🔕 Tag pangkat di sebelah namamu disembunyikan.", ephemeral=True)
-            except discord.Forbidden:
+            except Exception:
                 return await interaction.response.send_message(
-                    f"🔕 Tag pangkat dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
+                    f"🔕 Tag pangkat dinonaktifkan. Ubah nickname secara manual menjadi: `{clean}`",
                     ephemeral=True,
                 )
 
