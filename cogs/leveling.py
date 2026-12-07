@@ -5,7 +5,7 @@ import time
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 try:
     from utils.database import sync_member_profile
@@ -14,9 +14,12 @@ except ImportError:
 
 DB_PATH = "database.db"
 
-# Cooldown XP per user (detik) di RAM agar SQLite sangat ringan di 1 vCPU
+# Cooldown XP chat per user (detik) di RAM agar SQLite sangat ringan di 1 vCPU
 XP_COOLDOWN = 40
 _user_cooldowns: dict[int, float] = {}
+
+# Interval pemberian XP saat nongkrong di Voice Channel (menit)
+VOICE_XP_INTERVAL_MINUTES = 3
 
 # Tingkatan level yang otomatis mendapat Role khusus
 MILESTONE_LEVELS = [1, 5, 10, 20, 30, 50]
@@ -98,7 +101,7 @@ def get_user_stats(user_id: int) -> dict:
 
 
 def detect_channel_track(channel: discord.abc.GuildChannel) -> str:
-    """Menentukan kategori XP berdasarkan setting admin atau nama channel otomatis."""
+    """Menentukan kategori XP berdasarkan setting admin atau nama text/voice channel otomatis."""
     with sqlite3.connect(DB_PATH) as conn:
         cur = conn.execute("SELECT track FROM channel_tracks WHERE target_id = ?", (channel.id,))
         row = cur.fetchone()
@@ -236,10 +239,116 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
     return nick_updated, new_nick
 
 
+async def grant_xp_to_member(
+    member: discord.Member,
+    track: str,
+    xp_gain: int,
+    notify_channel: discord.abc.Messageable | None = None,
+    source_label: str = "chat",
+):
+    """Menambahkan XP ke member (dari chat maupun voice), cek naik level, & kirim notifikasi."""
+    stats = get_user_stats(member.id)
+    xp_col = f"{track}_xp"
+    lvl_col = f"{track}_lvl"
+
+    current_xp = stats[xp_col] + xp_gain
+    current_lvl = stats[lvl_col]
+    leveled_up = False
+
+    while current_xp >= xp_for_next_level(current_lvl):
+        current_xp -= xp_for_next_level(current_lvl)
+        current_lvl += 1
+        leveled_up = True
+
+    stats[xp_col] = current_xp
+    stats[lvl_col] = current_lvl
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            f"UPDATE user_levels SET {xp_col} = ?, {lvl_col} = ? WHERE user_id = ?",
+            (current_xp, current_lvl, member.id),
+        )
+
+    track_emoji = TRACK_META[track]["emoji"]
+    track_label = TRACK_META[track]["label"]
+    has_track_emoji_role = any(r.name.startswith(f"{track_emoji} {track_label} Lv. ") for r in member.roles)
+
+    top_track, top_lvl = get_highest_track(stats)
+    expected_tag = f"[{TRACK_META[top_track]['emoji']} Lv.{top_lvl}]"
+    need_nick_sync = (stats["show_nick"] == 1) and (not member.display_name.endswith(expected_tag))
+
+    nick_updated = True
+    new_nick = build_tagged_nickname(member, stats)
+    if leveled_up or need_nick_sync or not has_track_emoji_role:
+        nick_updated, new_nick = await update_member_badge_and_role(member, track, current_lvl, stats)
+
+    if leveled_up and notify_channel is not None:
+        meta = TRACK_META[track]
+        via_text = "aktif di voice channel" if source_label == "voice" else "aktif mengobrol"
+        desc = (
+            f"{meta['emoji']} **LEVEL UP!** {member.mention} naik ke "
+            f"**{meta['label']} Lv. {current_lvl}** karena {via_text}!\n"
+            f"Terus aktif di server untuk membuka gelar & role berikutnya."
+        )
+        if not nick_updated and stats["show_nick"] == 1:
+            desc += f"\n\n👑 *Khusus Server Owner, salin nickname barumu:* `{new_nick}`"
+
+        embed = discord.Embed(description=desc, color=meta["color"])
+        try:
+            await notify_channel.send(embed=embed, delete_after=18)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+
 class LevelingCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         init_leveling_db()
+
+    async def cog_load(self):
+        self.voice_xp_loop.start()
+
+    async def cog_unload(self):
+        self.voice_xp_loop.cancel()
+
+    @tasks.loop(minutes=VOICE_XP_INTERVAL_MINUTES)
+    async def voice_xp_loop(self):
+        """Memberikan XP otomatis setiap 3 menit bagi member yang aktif nongkrong di Voice Channel."""
+        for guild in self.bot.guilds:
+            afk_channel_id = guild.afk_channel.id if guild.afk_channel else None
+
+            for vc in guild.voice_channels:
+                if afk_channel_id and vc.id == afk_channel_id:
+                    continue
+
+                # Hanya hitung member manusia (bukan bot)
+                human_members = [m for m in vc.members if not m.bot]
+                # Minimal 2 orang di voice agar tidak farming AFK sendirian
+                if len(human_members) < 2:
+                    continue
+
+                # Filter member yang tidak sedang tuli (deafen)
+                active_listeners = [
+                    m for m in human_members
+                    if m.voice and not (m.voice.deaf or m.voice.self_deaf)
+                ]
+                if len(active_listeners) < 2:
+                    continue
+
+                track = detect_channel_track(vc)
+                for member in active_listeners:
+                    xp_gain = random.randint(15, 25)
+                    await grant_xp_to_member(
+                        member,
+                        track=track,
+                        xp_gain=xp_gain,
+                        notify_channel=vc,
+                        source_label="voice",
+                    )
+
+    @voice_xp_loop.before_loop
+    async def before_voice_xp_loop(self):
+        await self.bot.wait_until_ready()
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -256,54 +365,13 @@ class LevelingCog(commands.Cog):
 
         track = detect_channel_track(message.channel)
         xp_gain = random.randint(15, 25)
-        stats = get_user_stats(message.author.id)
-
-        xp_col = f"{track}_xp"
-        lvl_col = f"{track}_lvl"
-
-        current_xp = stats[xp_col] + xp_gain
-        current_lvl = stats[lvl_col]
-        leveled_up = False
-
-        while current_xp >= xp_for_next_level(current_lvl):
-            current_xp -= xp_for_next_level(current_lvl)
-            current_lvl += 1
-            leveled_up = True
-
-        stats[xp_col] = current_xp
-        stats[lvl_col] = current_lvl
-
-        with sqlite3.connect(DB_PATH) as conn:
-            conn.execute(
-                f"UPDATE user_levels SET {xp_col} = ?, {lvl_col} = ? WHERE user_id = ?",
-                (current_xp, current_lvl, message.author.id),
-            )
-
-        track_emoji = TRACK_META[track]["emoji"]
-        track_label = TRACK_META[track]["label"]
-        has_track_emoji_role = any(r.name.startswith(f"{track_emoji} {track_label} Lv. ") for r in message.author.roles)
-
-        top_track, top_lvl = get_highest_track(stats)
-        expected_tag = f"[{TRACK_META[top_track]['emoji']} Lv.{top_lvl}]"
-        need_nick_sync = (stats["show_nick"] == 1) and (not message.author.display_name.endswith(expected_tag))
-
-        nick_updated = True
-        new_nick = build_tagged_nickname(message.author, stats)
-        if leveled_up or need_nick_sync or not has_track_emoji_role:
-            nick_updated, new_nick = await update_member_badge_and_role(message.author, track, current_lvl, stats)
-
-        if leveled_up:
-            meta = TRACK_META[track]
-            desc = (
-                f"{meta['emoji']} **LEVEL UP!** {message.author.mention} naik ke "
-                f"**{meta['label']} Lv. {current_lvl}**!\n"
-                f"Terus aktif di server untuk membuka gelar & role berikutnya."
-            )
-            if not nick_updated and stats["show_nick"] == 1:
-                desc += f"\n\n👑 *Khusus Server Owner, salin nickname barumu:* `{new_nick}`"
-
-            embed = discord.Embed(description=desc, color=meta["color"])
-            await message.channel.send(embed=embed, delete_after=15)
+        await grant_xp_to_member(
+            message.author,
+            track=track,
+            xp_gain=xp_gain,
+            notify_channel=message.channel,
+            source_label="chat",
+        )
 
     @app_commands.command(name="level", description="Cek level Wibu, Creator, dan Gaming kamu atau member lain")
     @app_commands.describe(member="Pilih member yang ingin dicek (kosongkan untuk cek diri sendiri)")
@@ -331,7 +399,7 @@ class LevelingCog(commands.Cog):
                 inline=False,
             )
 
-        embed.set_footer(text="AMBANIMESQD Activity System • Chat di channel terkait untuk naik level")
+        embed.set_footer(text="AMBANIMESQD Activity System • Chat & Voice di channel terkait untuk naik level")
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="leaderboard", description="Lihat peringkat member paling aktif di AMBANIMESQD")
@@ -402,9 +470,12 @@ class LevelingCog(commands.Cog):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="set-channel-xp", description="[Admin] Atur kategori XP untuk channel ini")
+    @app_commands.command(name="set-channel-xp", description="[Admin] Atur kategori XP untuk text atau voice channel")
     @app_commands.default_permissions(administrator=True)
-    @app_commands.describe(kategori="Pilih jenis XP yang didapat saat chat di channel ini")
+    @app_commands.describe(
+        kategori="Pilih jenis XP yang didapat saat aktif di channel tersebut",
+        channel="Pilih text/voice channel (kosongkan untuk channel tempat kamu mengetik perintah)",
+    )
     @app_commands.choices(
         kategori=[
             app_commands.Choice(name="🌸 Wibu (Anime)", value="wibu"),
@@ -412,15 +483,21 @@ class LevelingCog(commands.Cog):
             app_commands.Choice(name="🎮 Gaming (HoK / MLBB)", value="gaming"),
         ]
     )
-    async def set_channel_xp(self, interaction: discord.Interaction, kategori: str):
+    async def set_channel_xp(
+        self,
+        interaction: discord.Interaction,
+        kategori: str,
+        channel: discord.TextChannel | discord.VoiceChannel | None = None,
+    ):
+        target_ch = channel or interaction.channel
         with sqlite3.connect(DB_PATH) as conn:
             conn.execute(
                 "INSERT INTO channel_tracks (target_id, track) VALUES (?, ?) ON CONFLICT(target_id) DO UPDATE SET track = excluded.track",
-                (interaction.channel.id, kategori),
+                (target_ch.id, kategori),
             )
         meta = TRACK_META[kategori]
         await interaction.response.send_message(
-            f"✅ Channel {interaction.channel.mention} sekarang memberikan **{meta['emoji']} {meta['label']} XP**!",
+            f"✅ Channel {target_ch.mention} sekarang memberikan **{meta['emoji']} {meta['label']} XP**!",
             ephemeral=True,
         )
 
