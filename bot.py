@@ -1,9 +1,7 @@
 import io
 import os
-import random
 import re
 import sqlite3
-import time
 import unicodedata
 from datetime import datetime
 
@@ -27,6 +25,8 @@ load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 INTRO_CHANNEL_ID = int(os.getenv("INTRO_CHANNEL_ID", "0").strip() or "0")
 KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "0").strip() or "0")
+LEVEL_CHANNEL_ID = int(os.getenv("LEVEL_CHANNEL_ID", "1579400506525089924").strip() or "1579400506525089924")
+MUSIC_PLAYLIST_CHANNEL_ID = int(os.getenv("MUSIC_PLAYLIST_CHANNEL_ID", "1574412189379338402").strip() or "1574412189379338402")
 MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "0").strip() or "0")
 MALE_ROLE_ID = int(os.getenv("MALE_ROLE_ID", "0").strip() or "0")
 FEMALE_ROLE_ID = int(os.getenv("FEMALE_ROLE_ID", "0").strip() or "0")
@@ -37,11 +37,6 @@ WEB_URL = "https://ambanimesqd.dpdns.org/"
 MEMBER_WEB_URL = "https://ambanimesqd.dpdns.org/member.html"
 VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/vault.html"
 
-# Channel yang dilewati oleh auto-reply sapaan santai agar tetap bersih
-CASUAL_IGNORED_CHANNELS = {
-    ch_id for ch_id in (INTRO_CHANNEL_ID, KTP_CHANNEL_ID) if ch_id
-}
-
 # Kata kunci pencocokan role server AMBANIMESQD
 KARTU_KEYWORDS = ["KING", "QUEEN", "JACK", "SPADE", "DIAMOND", "HEART", "CLUB"]
 ANIME_KEYWORDS = [
@@ -50,30 +45,11 @@ ANIME_KEYWORDS = [
     "SUPRANATURAL", "SUPERNATURAL", "MISTERY", "MYSTERY"
 ]
 
-# Pencatat indeks terakhir agar balasan otomatis tidak berulang berturut-turut
-last_reply_index = {
-    "card": -1,
-    "intro": -1,
-    "web": -1,
-    "salam": -1,
-    "sapa": -1,
-    "pagi": -1,
-    "siang": -1,
-    "sore": -1,
-    "malam": -1,
-    "libur": -1
-}
-
-# Jeda ringan auto-reply per (user_id, kategori) agar tidak spam
-CHAT_REPLY_COOLDOWN = 60  # detik
-chat_reply_cooldowns: dict[tuple[int, str], float] = {}
-
-
-def pick_reply(category: str, options: list[str]) -> str:
-    available = [i for i in range(len(options)) if i != last_reply_index.get(category, -1)]
-    idx = random.choice(available) if available else 0
-    last_reply_index[category] = idx
-    return options[idx]
+# Hapus tag pangkat lama [...] maupun tag mewah 「...」 saat cetak KTP / sinkron web
+RANK_TAG_PATTERN = re.compile(
+    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|Lv\.\d+)[^\]]*\]|「[^」]*」)$",
+    re.IGNORECASE,
+)
 
 
 # Tombol Tautan Website Resmi AMBANIMESQD
@@ -108,6 +84,183 @@ class MemberDirectoryView(discord.ui.View):
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
+        ))
+
+
+# Menu Dropdown Interaktif untuk /help (Ramah Member Baru Discord & Ringan)
+class HelpCategorySelect(discord.ui.Select):
+    def __init__(self, intro_mention: str, ktp_mention: str, level_mention: str, playlist_mention: str):
+        self.intro_mention = intro_mention
+        self.ktp_mention = ktp_mention
+        self.level_mention = level_mention
+        self.playlist_mention = playlist_mention
+
+        options = [
+            discord.SelectOption(
+                label="1. Cara Munculkan Semua Channel (HP & PC)",
+                value="unlock_channels",
+                emoji="🔓",
+                description="Panduan tombol Show All Channels biar semua ruang obrolan terbuka",
+            ),
+            discord.SelectOption(
+                label="2. Cara Putar Lagu & Share Playlist",
+                value="music_voice",
+                emoji="🎵",
+                description="Pakai bot Jockie Music (m!play) & berbagi playlist favorit",
+            ),
+            discord.SelectOption(
+                label="3. Cara Bikin ID Card (KTP) & Web",
+                value="id_card",
+                emoji="🪪",
+                description="Langkah buat Kartu Identitas resmi & tampil di website",
+            ),
+            discord.SelectOption(
+                label="4. Jadi Wibu, Kreator & Gamer Sepuh",
+                value="rank_sepuh",
+                emoji="⚜️",
+                description="Cara naik level otomatis & pasang lencana mewah di samping nama",
+            ),
+            discord.SelectOption(
+                label="5. Daftar Singkat Perintah Bot",
+                value="commands",
+                emoji="📜",
+                description="Rangkuman perintah penting biar nggak bingung saat pakai Discord",
+            ),
+        ]
+        super().__init__(
+            placeholder="Ketuk di sini untuk pilih panduan yang mau dibaca...",
+            min_values=1,
+            max_values=1,
+            options=options,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        choice = self.values[0]
+
+        if choice == "unlock_channels":
+            embed = discord.Embed(
+                title="🔓 Cara Memunculkan Semua Channel Server",
+                description=(
+                    "Baru pertama kali pakai Discord dan ruang obrolannya terlihat sedikit? "
+                    "Aktifkan pengaturan **Show All Channels** supaya semua ruang chat & voice langsung muncul:\n\n"
+                    "**📱 Kalau Pakai Discord di HP (Android / iPhone):**\n"
+                    "1. Ketuk nama server **AMBANIMESQD** di bagian paling atas daftar channel.\n"
+                    "2. Geser layar sedikit ke bawah sampai ketemu tulisan **Show All Channels**.\n"
+                    "3. Geser tombol di sebelahnya ke kanan sampai berwarna **biru**.\n\n"
+                    "**💻 Kalau Pakai Discord di PC / Laptop:**\n"
+                    "1. Klik nama server **AMBANIMESQD ^** di pojok kiri atas.\n"
+                    "2. Pada menu yang muncul, centang kotak **Show All Channels** sampai berwarna **biru (☑️)**.\n\n"
+                    "**✨ Langkah Tambahan (Biar Profil Makin Lengkap):**\n"
+                    "• Buka menu **Channels & Roles** di bagian atas server untuk memilih minat kamu (*Anime, Editing, Gaming*, dll.).\n"
+                    f"• Isi perkenalan singkat di {self.intro_mention} agar mendapat role resmi member & akses penuh."
+                ),
+                color=0xD4AF37,
+            )
+
+        elif choice == "music_voice":
+            embed = discord.Embed(
+                title="🎵 Cara Putar Lagu (Jockie Music) & Share Playlist",
+                description=(
+                    "Mau dengerin lagu bareng teman atau cari referensi playlist? Ikuti langkah mudah ini:\n\n"
+                    "**1️⃣ Masuk ke Ruang Suara (Voice Channel) Dulu**\n"
+                    "• Ketuk salah satu ruang voice seperti **🎵｜Music**, **🍿｜Nobar**, atau masuk ke **➕｜Create Voice** untuk membuat ruang voice sendiri.\n\n"
+                    "**2️⃣ Putar Lagu Pakai Bot Jockie Music**\n"
+                    "• Buka ruang chat khusus musik (atau ikon chat di pojok ruang voice), lalu ketik:\n"
+                    "  • `m!play <judul lagu atau link>` → Memutar lagu / playlist\n"
+                    "  • `m!skip` → Ganti ke lagu berikutnya\n"
+                    "  • `m!pause` / `m!resume` → Jeda atau lanjutkan lagu\n"
+                    "  • `m!queue` → Lihat daftar antrean lagu\n"
+                    "  • `m!dc` → Mengeluarkan bot musik dari voice\n\n"
+                    f"**3️⃣ Cari & Bagikan Playlist di {self.playlist_mention}**\n"
+                    f"• **Bingung mau putar lagu apa?** Cek channel {self.playlist_mention} untuk melihat koleksi playlist milik member lain, lalu salin link-nya dan putar pakai `m!play <link playlist>`.\n"
+                    f"• **Punya playlist favorit di Spotify / YouTube?** Bagikan link playlist kamu ke {self.playlist_mention} biar member lain bisa ikut dengerin! "
+                    "⚠️ **Pastikan pengaturan playlist kamu Public (tidak di-Private)** supaya bisa dibuka dan diputar bersama."
+                ),
+                color=0x5865F2,
+            )
+
+        elif choice == "id_card":
+            embed = discord.Embed(
+                title="🪪 Cara Membuat ID Card (KTP AMBANIMESQD)",
+                description=(
+                    "Setiap member resmi punya Kartu Identitas digital yang tercetak otomatis dan tampil di website komunitas:\n\n"
+                    f"1. Masuk ke channel {self.intro_mention}.\n"
+                    "2. Ketuk tombol hijau bertuliskan **Isi Intro & Buat ID Card**.\n"
+                    "3. Isi formulir singkat yang muncul di layar:\n"
+                    "   • **Asal / Domisili** *(contoh: Karawang / Jakarta)*\n"
+                    "   • **Gender** *(Pria / Wanita — otomatis memasang role gender)*\n"
+                    "   • **Umur / Zodiak** *(contoh: 20 • Gemini)*\n"
+                    "   • **Waifu / Husbu** *(contoh: Frieren / Gojo)*\n"
+                    "   • **Anime Favorit, Hobi & Biodata**\n"
+                    f"4. Tekan **Submit / Kirim**. Kartumu langsung terbit di {self.ktp_mention} dan tayang di **[Direktori Member Web]({MEMBER_WEB_URL})**!\n\n"
+                    "💡 *Tips:* Ketik **`/ktp`** kapan saja untuk melihat kartumu lagi."
+                ),
+                color=0xD4AF37,
+            )
+
+        elif choice == "rank_sepuh":
+            embed = discord.Embed(
+                title="⚜️ Panduan Menjadi Wibu, Kreator, & Gamer Sepuh",
+                description=(
+                    "Semakin sering kamu ngobrol di chat atau nongkrong di voice, levelmu akan naik otomatis dan memunculkan **lencana gelar di sebelah namamu**:\n\n"
+                    "**1️⃣ 3 Jalur Keaktifan**\n"
+                    "• **🌸 Wibu:** Ngobrol di channel anime, obrolan umum, atau voice nobar.\n"
+                    "• **🎬 Kreator:** Berbagi preset, mentahan, atau diskusi editing di kategori *Creator Studio*.\n"
+                    "• **🎮 Gamer:** Mabar & bahas *Honor of Kings (HoK)* atau *MLBB* di kategori *Gaming*.\n"
+                    "*(XP chat dihitung tiap 40 detik; XP voice masuk otomatis tiap 3 menit)*\n\n"
+                    "**2️⃣ Urutan Pangkat dari Awal Sampai Sepuh**\n"
+                    "• **Lv. 1 — Pemula** (`「🌸✦ Wibu Pemula」`)\n"
+                    "• **Lv. 5 — Magang** (`「⛩️✦ Wibu Magang」`)\n"
+                    "• **Lv. 10 — Senior** (`「💮❖ Wibu Senior」`) → 🎁 *Gratis promosi akun/karya di web!*\n"
+                    "• **Lv. 20 — Suhu** (`「🏮❖ Wibu Suhu」`)\n"
+                    "• **Lv. 35 — Sepuh** (`「⚜️🌸 Wibu Sepuh」`)\n\n"
+                    "**3️⃣ Cara Mengatur Lencana di Samping Nama**\n"
+                    "• Ketik **`/jalur`** untuk memilih lencana utama (*Wibu / Kreator / Gamer / All-Rounder*) supaya tidak berubah saat kamu mampir ke channel lain.\n"
+                    f"• Info kenaikan level dicatat rapi di {self.level_mention}."
+                ),
+                color=0xD4AF37,
+            )
+
+        else:
+            embed = discord.Embed(
+                title="📜 Daftar Singkat Perintah Penting",
+                description=(
+                    "Cukup ketik tanda garis miring **`/`** di kolom chat untuk memakai perintah bot utama:\n\n"
+                    "**🪪 Profil & Website**\n"
+                    "• **`/ktp`** — Lihat Kartu Identitas (KTP) milikmu atau member lain.\n"
+                    "• **`/web`** — Buka website resmi AMBANIMESQD & gudang bahan edit.\n\n"
+                    "**⚜️ Level & Gelar Pangkat**\n"
+                    "• **`/level`** — Cek progress XP Wibu, Kreator, dan Gamer milikmu.\n"
+                    "• **`/jalur`** — Kunci gelar utama di samping namamu.\n"
+                    "• **`/leaderboard`** — Lihat Top 10 member paling aktif di server.\n"
+                    "• **`/toggle-badge`** — Sembunyikan atau munculkan tag gelar di namamu.\n\n"
+                    "**🎵 Bot Musik (Jockie Music)**\n"
+                    "• **`m!play <judul / link>`** — Putar lagu atau playlist di voice channel.\n\n"
+                    "**📖 Bantuan**\n"
+                    "• **`/help`** — Buka menu panduan ini kapan saja."
+                ),
+                color=0xD4AF37,
+            )
+
+        embed.set_footer(text="AMBANIMESQD • Ketuk menu dropdown di bawah untuk pindah panduan")
+        await interaction.response.edit_message(embed=embed, view=self.view)
+
+
+class HelpView(discord.ui.View):
+    def __init__(self, intro_mention: str, ktp_mention: str, level_mention: str, playlist_mention: str):
+        super().__init__(timeout=180)
+        self.add_item(HelpCategorySelect(intro_mention, ktp_mention, level_mention, playlist_mention))
+        self.add_item(discord.ui.Button(
+            label="Website Resmi",
+            emoji="🌐",
+            style=discord.ButtonStyle.link,
+            url=WEB_URL
+        ))
+        self.add_item(discord.ui.Button(
+            label="Creator Vault",
+            emoji="📁",
+            style=discord.ButtonStyle.link,
+            url=VAULT_WEB_URL
         ))
 
 
@@ -181,12 +334,7 @@ def clean_role_name(name: str) -> str:
 
 
 def clean_display_name(name: str, fallback: str) -> str:
-    without_tag = re.sub(
-        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+(?:Lv\.\d+|(?:Wibu|Kreator|Creator|Gamer|Gaming)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh))\]$",
-        "",
-        name,
-        flags=re.IGNORECASE,
-    )
+    without_tag = RANK_TAG_PATTERN.sub("", name)
     normalized = unicodedata.normalize("NFKD", without_tag)
     cleaned = "".join(ch for ch in normalized if 32 <= ord(ch) <= 126).strip()
     return cleaned[:18] if cleaned else fallback[:18]
@@ -203,7 +351,7 @@ def get_member_web_roles(member: discord.Member) -> list[str]:
         clean_role_name(r.name)
         for r in reversed(member.roles)
         if re.search(
-            r"(?:Wibu|Kreator|Creator|Gamer|Gaming)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
+            r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
             r.name,
             re.IGNORECASE,
         )
@@ -704,7 +852,7 @@ class AmbanimesqdBot(commands.Bot):
         intents.members = True
         intents.message_content = True
 
-        activity = discord.CustomActivity(name="•/ktp •/level •/web •ambanimesqd.dpdns.org")
+        activity = discord.CustomActivity(name="•/help •/ktp •/level •/jalur •ambanimesqd.dpdns.org")
 
         super().__init__(
             command_prefix="!",
@@ -730,154 +878,6 @@ class AmbanimesqdBot(commands.Bot):
 
 
 bot = AmbanimesqdBot()
-
-
-@bot.event
-async def on_message(message: discord.Message):
-    if message.author.bot or not message.guild:
-        return
-
-    await bot.process_commands(message)
-
-    if message.content.startswith("!"):
-        return
-
-    content = message.content
-
-    has_card_kw = bool(re.search(r"\b(kartu|card)\b", content, re.IGNORECASE))
-    has_intro_kw = bool(re.search(r"\bintro\b", content, re.IGNORECASE))
-
-    if has_card_kw or has_intro_kw:
-        intro_ch = message.guild.get_channel(INTRO_CHANNEL_ID)
-        ktp_ch = message.guild.get_channel(KTP_CHANNEL_ID)
-
-        intro_mention = intro_ch.mention if intro_ch else "#intro"
-        ktp_mention = ktp_ch.mention if ktp_ch else "#id-card"
-
-        if has_card_kw:
-            card_replies = [
-                f"Ingin memiliki Kartu Identitas resmi **AMBANIMESQD**? Lengkapi formulir perkenalanmu di {intro_mention}, dan kartumu akan langsung terbit di {ktp_mention} serta tampil di direktori web.",
-                f"Kartu Identitas dicetak secara otomatis setelah registrasi selesai. Silakan menuju {intro_mention} untuk mengisi data diri, lalu cek hasil kartumu di {ktp_mention}.",
-                f"Untuk mendapatkan Kartu Identitas beserta role resmimu, cukup isi formulir singkat di {intro_mention}. Setelahnya, kartumu dapat langsung dilihat di {ktp_mention}."
-            ]
-            reply_text = pick_reply("card", card_replies)
-        else:
-            intro_replies = [
-                f"Bagi anggota yang belum memperkenalkan diri, silakan lengkapi formulir registrasi di {intro_mention}. Kartu Identitas pribadimu akan otomatis diterbitkan di {ktp_mention}.",
-                f"Proses perkenalan resmi **AMBANIMESQD** tersedia di {intro_mention}. Begitu selesai, Kartu Identitas dan role milikmu akan langsung aktif serta tampil di {ktp_mention}.",
-                f"Silakan luangkan waktu sejenak untuk mengisi formulir perkenalan di {intro_mention} agar akses penuh dan Kartu Identitasmu segera terbit di {ktp_mention}."
-            ]
-            reply_text = pick_reply("intro", intro_replies)
-
-        embed = discord.Embed(description=reply_text, color=0xD4AF37)
-        await message.reply(embed=embed, view=MemberDirectoryView(), mention_author=False)
-        return
-
-    if re.search(
-        r"\b(web|website|portal|bahan\s+edit|mentahan|preset|colour\s+grading|color\s+grading|vault)\b",
-        content,
-        re.IGNORECASE
-    ):
-        is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
-        now = time.time()
-        cd_key = (message.author.id, "web")
-        if not is_admin and (now - chat_reply_cooldowns.get(cd_key, 0) < CHAT_REPLY_COOLDOWN):
-            return
-        chat_reply_cooldowns[cd_key] = now
-
-        web_replies = [
-            f"Kunjungi portal resmi **AMBANIMESQD** di {WEB_URL} untuk melihat direktori KTP member, mengunduh preset *colour grading* & mentahan 60FPS gratis, serta membaca panduan editing.",
-            f"Seluruh aset editing (preset CC, raw scene 60FPS, SFX, font) dan kartu identitas member resmi tersedia di website **AMBANIMESQD**: {WEB_URL}",
-            f"Ingin cek direktori member atau mencari bahan edit anime gratis? Langsung kunjungi website resmi **AMBANIMESQD** melalui tombol di bawah atau buka {WEB_URL}."
-        ]
-        embed = discord.Embed(
-            title="🌐 Portal Resmi AMBANIMESQD",
-            description=pick_reply("web", web_replies),
-            color=0xD4AF37
-        )
-        await message.reply(embed=embed, view=WebLinkView(), mention_author=False)
-        return
-
-    if message.channel.id in CASUAL_IGNORED_CHANNELS:
-        return
-
-    mention = message.author.mention
-    category = None
-    options = []
-
-    if re.search(r"\b(libur+|liburan+|weekend|akhir\s+pekan)\b", content, re.IGNORECASE):
-        category = "libur"
-        options = [
-            f"Wah, lagi libur nih, {mention}? Kalau sedang punya waktu luang, jangan lupa mampir mengobrol atau gabung di voice channel **AMBANIMESQD** ya—suasananya selalu lebih seru kalau santai bareng.",
-            f"Asyik nih yang sedang libur, {mention}. Setelah puas rehat dari rutinitas, jangan lupa sempatkan mampir ke chat atau nongkrong di voice **AMBANIMESQD**—siapa tahu bisa sekalian ngobrol santai bareng teman-teman di sini.",
-            f"Selamat menikmati hari liburnya, {mention}! Kalau lagi santai dan bingung mau melakukan apa, ruang obrolan dan voice **AMBANIMESQD** selalu terbuka buat menemani waktu luangmu.",
-            f"Wah, nikmatnya waktu libur ya, {mention}. Nanti kalau sedang senggang, jangan lupa singgah buat ngobrol atau ikut meramaikan voice di **AMBANIMESQD**—pasti makin seru kalau ada kamu di sana."
-        ]
-    elif re.search(r"\b(assalamu'?alaikum|asalamualaikum|samlekum|mikum)\b", content, re.IGNORECASE):
-        category = "salam"
-        options = [
-            f"Waalaikumsalam, halo {mention}. Selamat datang kembali di ruang obrolan **AMBANIMESQD**—semoga harimu penuh berkah dan kelancaran.",
-            f"Waalaikumsalam {mention}, senang melihatmu hadir hari ini. Silakan duduk santai dan ikut meramaikan obrolan bersama teman-teman di sini.",
-            f"Waalaikumsalam, halo {mention}. Semoga kabarmu selalu sehat dan baik—ada cerita menarik yang ingin dibagikan hari ini?"
-        ]
-    elif re.search(r"\b(pagi+|morning+|ohayou?)\b", content, re.IGNORECASE):
-        category = "pagi"
-        options = [
-            f"Selamat pagi, {mention}. Semoga harimu dimulai dengan tenang dan penuh energi baik—jangan lupa sarapan sebelum mulai beraktivitas ya.",
-            f"Pagi, {mention}. Semoga semua urusan dan rencanamu hari ini dimudahkan dari awal hingga selesai. Semangat menjalani hari!",
-            f"Selamat pagi, {mention}. Pagi yang tenang selalu cocok untuk memulai hari dengan baik—kalau ada waktu luang, mampir mengobrol santai di sini ya."
-        ]
-    elif re.search(r"\b(siang+)\b", content, re.IGNORECASE):
-        category = "siang"
-        options = [
-            f"Selamat siang, {mention}. Di tengah padatnya aktivitas, jangan lupa menyempatkan waktu sejenak untuk istirahat dan makan siang ya.",
-            f"Siang, {mention}. Bagaimana harimu sejauh ini? Kalau butuh jeda sebentar biar pikiran kembali segar, ruang obrolan **AMBANIMESQD** selalu siap menemani.",
-            f"Selamat siang, {mention}. Tetap jaga stamina dan jangan lupa minum air yang cukup supaya tetap fokus sampai sore nanti."
-        ]
-    elif re.search(r"\b(sore+)\b", content, re.IGNORECASE):
-        category = "sore"
-        options = [
-            f"Selamat sore, {mention}. Semoga semua kesibukan hari ini berjalan lancar dan lelahmu perlahan terbayar menjelang senja.",
-            f"Sore, {mention}. Waktunya mulai melambat sejenak dari rutinitas—kalau sedang santai, yuk ikut mengobrol ringan bareng warga **AMBANIMESQD**.",
-            f"Selamat sore, {mention}. Semoga sisa harimu terasa lebih ringan dan menyenangkan. Jangan lupa istirahat setelah selesai beraktivitas ya."
-        ]
-    elif re.search(r"\b(malam+|malem+|konbanwa)\b", content, re.IGNORECASE):
-        category = "malam"
-        options = [
-            f"Selamat malam, {mention}. Terima kasih sudah menjalani hari ini dengan baik. Kalau belum mengantuk, mari mengobrol santai dulu di sini sebelum beristirahat.",
-            f"Malam, {mention}. Suasana malam memang paling pas untuk melepas penat—kalau sedang luang, silakan mampir ke chat atau sekadar bersantai di **AMBANIMESQD**.",
-            f"Selamat malam, {mention}. Semoga malammu tenang dan nyaman. Jangan terlalu larut begadang, dan jaga kesehatan ya."
-        ]
-    elif re.search(
-        r"\b(h+a+l+o+|h+e+l+o+|h+e+l+l+o+|a+l+o+|h+l+o+|h+o+l+a+|a+l+o+h+a+|"
-        r"h+i+|h+y+|h+a+i+|h+a+y+|h+e+i+|h+e+y+|"
-        r"w+o+i+|w+o+y+|w+e+i+|w+e+y+|o+i+|o+y+|u+y+|p+|permisi|punten|konnichiwa|yahallo)\b",
-        content,
-        re.IGNORECASE
-    ):
-        category = "sapa"
-        options = [
-            f"Halo {mention}, senang melihatmu hadir hari ini. Semoga harimu berjalan lancar—kalau sedang santai, silakan ikut meramaikan obrolan di sini ya.",
-            f"Halo {mention}, selamat datang kembali di ruang obrolan. Ada cerita menarik atau topik ringan yang ingin dibagikan hari ini?",
-            f"Halo {mention}, semoga kabarmu selalu baik. Silakan duduk santai dan nikmati suasana hangat di **AMBANIMESQD** hari ini.",
-            f"Halo {mention}, terima kasih sudah menyapa. Semoga harimu menyenangkan—jangan ragu untuk ikut mengobrol bersama teman-teman di sini."
-        ]
-
-    if not category:
-        return
-
-    is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
-    now = time.time()
-    cd_key = (message.author.id, category)
-
-    if not is_admin:
-        last_time = chat_reply_cooldowns.get(cd_key, 0)
-        if now - last_time < CHAT_REPLY_COOLDOWN:
-            return
-    chat_reply_cooldowns[cd_key] = now
-
-    reply_text = pick_reply(category, options)
-    await message.reply(reply_text, mention_author=False)
 
 
 @bot.command()
@@ -917,6 +917,37 @@ async def sync_web_command(ctx: commands.Context):
         updated += 1
 
     await msg.edit(content=f"✅ Sinkronisasi selesai! **{updated}/{len(user_ids)}** profil member siap tampil di web.")
+
+
+@bot.tree.command(name="help", description="Panduan lengkap untuk member baru (Buka Channel, Musik, ID Card, & Pangkat)")
+async def help_command(interaction: discord.Interaction):
+    intro_ch = interaction.guild.get_channel(INTRO_CHANNEL_ID) if interaction.guild else None
+    ktp_ch = interaction.guild.get_channel(KTP_CHANNEL_ID) if interaction.guild else None
+    level_ch = interaction.guild.get_channel(LEVEL_CHANNEL_ID) if interaction.guild else None
+    playlist_ch = interaction.guild.get_channel(MUSIC_PLAYLIST_CHANNEL_ID) if interaction.guild else None
+
+    intro_mention = intro_ch.mention if intro_ch else "#intro"
+    ktp_mention = ktp_ch.mention if ktp_ch else "#id-card"
+    level_mention = level_ch.mention if level_ch else "#level"
+    playlist_mention = playlist_ch.mention if playlist_ch else f"<#{MUSIC_PLAYLIST_CHANNEL_ID}>"
+
+    embed = discord.Embed(
+        title="📖 Pusat Panduan Member — AMBANIMESQD",
+        description=(
+            "Selamat datang di **AMBANIMESQD**! Baru pertama kali pegang Discord? Tenang, "
+            "cukup ketuk kotak pilihan di bawah ini untuk membaca panduan singkat langkah demi langkah:\n\n"
+            "• 🔓 **1. Cara Munculkan Semua Channel (HP & PC)**\n"
+            "• 🎵 **2. Cara Putar Lagu (`m!play`) & Share Playlist**\n"
+            "• 🪪 **3. Cara Bikin ID Card (KTP) & Web**\n"
+            "• ⚜️ **4. Panduan Jadi Wibu, Kreator & Gamer Sepuh**\n"
+            "• 📜 **5. Daftar Singkat Perintah Bot**"
+        ),
+        color=0xD4AF37,
+    )
+    embed.set_footer(text="AMBANIMESQD • Est. 08-02-25 • Ketuk menu di bawah untuk mulai")
+
+    view = HelpView(intro_mention, ktp_mention, level_mention, playlist_mention)
+    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
 @bot.tree.command(name="web", description="Buka portal website resmi AMBANIMESQD, direktori KTP, dan gudang bahan edit")
