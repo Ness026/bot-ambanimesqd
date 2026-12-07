@@ -182,7 +182,7 @@ def clean_role_name(name: str) -> str:
 
 def clean_display_name(name: str, fallback: str) -> str:
     without_tag = re.sub(
-        r"\s*\[(?:Wibu|Creator|Gaming|🌸|🎬|🎮)\s+Lv\.\d+\]$",
+        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+Lv\.\d+\]$",
         "",
         name,
         flags=re.IGNORECASE,
@@ -193,7 +193,7 @@ def clean_display_name(name: str, fallback: str) -> str:
 
 
 def get_member_web_roles(member: discord.Member) -> list[str]:
-    """Ambil role kartu + role level aktif untuk disimpan ke Supabase (Direktori Member Web)."""
+    """Ambil role kartu + role pangkat aktif untuk disimpan ke Supabase (Direktori Member Web)."""
     card_roles = [
         clean_role_name(r.name)
         for r in reversed(member.roles)
@@ -202,7 +202,11 @@ def get_member_web_roles(member: discord.Member) -> list[str]:
     level_roles = [
         clean_role_name(r.name)
         for r in reversed(member.roles)
-        if re.search(r"(?:Wibu|Creator|Gaming)\s+Lv\.\s*\d+", r.name, re.IGNORECASE)
+        if re.search(
+            r"(?:Wibu|Kreator|Creator|Gamer|Gaming)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
+            r.name,
+            re.IGNORECASE,
+        )
     ]
     combined = []
     for item in card_roles + level_roles:
