@@ -173,9 +173,9 @@ def get_highest_track(stats: dict) -> tuple[str, int]:
 
 
 def strip_existing_tag(display_name: str) -> str:
-    """Menghapus tag lama seperti ' [Wibu Lv.2]' atau ' [🌸 Lv.2]' sebelum memasang tag baru."""
+    """Menghapus tag lama '[🌸 Lv.1]' maupun '[🌸 Wibu Pemula]' sebelum memasang tag baru."""
     return re.sub(
-        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+Lv\.\d+\]$",
+        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+(?:Lv\.\d+|(?:Wibu|Kreator|Creator|Gamer|Gaming)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh))\]$",
         "",
         display_name,
         flags=re.IGNORECASE,
@@ -183,10 +183,11 @@ def strip_existing_tag(display_name: str) -> str:
 
 
 def build_tagged_nickname(member: discord.Member, stats: dict) -> str:
-    """Menyusun format nama tampilan 'Nama [🌸 Lv.1]' (maksimal 32 karakter)."""
+    """Menyusun format nama tampilan 'Nama [🌸 Wibu Pemula]' (maksimal 32 karakter)."""
     top_track, top_lvl = get_highest_track(stats)
     top_emoji = TRACK_META[top_track]["emoji"]
-    tag = f" [{top_emoji} Lv.{top_lvl}]"
+    rank_name = get_full_rank_name(top_track, top_lvl)
+    tag = f" [{top_emoji} {rank_name}]"
     base_name = strip_existing_tag(member.display_name)
     max_base_len = 32 - len(tag)
     trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
@@ -234,14 +235,14 @@ async def sync_to_website_directory(member: discord.Member):
 
 
 async def update_member_badge_and_role(member: discord.Member, track: str, new_level: int, stats: dict) -> tuple[bool, str]:
-    """Memperbarui tag logo level di sebelah nickname, memasang role pangkat (Pemula -> Sepuh), & sinkron ke web."""
+    """Memperbarui tag pangkat di sebelah nickname, memasang role pangkat (Pemula -> Sepuh), & sinkron ke web."""
     nick_updated = True
     new_nick = build_tagged_nickname(member, stats)
 
-    # 1. Update Nickname untuk semua (Member, Moderator, Admin, & Owner)
+    # 1. Update Nickname untuk semua (Member, Moderator, Admin)
     if stats.get("show_nick", 1) == 1 and member.display_name != new_nick:
         try:
-            await member.edit(nick=new_nick, reason="Auto-update Level Badge")
+            await member.edit(nick=new_nick, reason="Auto-update Rank Badge")
         except discord.Forbidden:
             nick_updated = False
 
@@ -325,7 +326,7 @@ async def grant_xp_to_member(
     has_expected_role = any(r.name == expected_role_name for r in member.roles)
 
     top_track, top_lvl = get_highest_track(stats)
-    expected_tag = f"[{TRACK_META[top_track]['emoji']} Lv.{top_lvl}]"
+    expected_tag = f"[{TRACK_META[top_track]['emoji']} {get_full_rank_name(top_track, top_lvl)}]"
     need_nick_sync = (stats["show_nick"] == 1) and (not member.display_name.endswith(expected_tag))
 
     nick_updated = True
@@ -499,7 +500,7 @@ class LevelingCog(commands.Cog):
         )
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="toggle-badge", description="Tampilkan atau sembunyikan tag [Level] di sebelah namamu")
+    @app_commands.command(name="toggle-badge", description="Tampilkan atau sembunyikan tag pangkat di sebelah namamu")
     async def toggle_badge(self, interaction: discord.Interaction):
         stats = get_user_stats(interaction.user.id)
         new_val = 0 if stats["show_nick"] == 1 else 1
@@ -509,12 +510,12 @@ class LevelingCog(commands.Cog):
         if new_val == 0:
             clean = strip_existing_tag(interaction.user.display_name)
             try:
-                await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag level")
+                await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag pangkat")
                 await sync_to_website_directory(interaction.user)
-                return await interaction.response.send_message("🔕 Tag level di sebelah namamu disembunyikan.", ephemeral=True)
+                return await interaction.response.send_message("🔕 Tag pangkat di sebelah namamu disembunyikan.", ephemeral=True)
             except discord.Forbidden:
                 return await interaction.response.send_message(
-                    f"🔕 Tag level dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
+                    f"🔕 Tag pangkat dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
                     ephemeral=True,
                 )
 
@@ -522,10 +523,10 @@ class LevelingCog(commands.Cog):
         top_track, top_lvl = get_highest_track(stats)
         nick_updated, new_nick = await update_member_badge_and_role(interaction.user, top_track, top_lvl, stats)
         if nick_updated:
-            await interaction.response.send_message("🔔 Tag level di sebelah namamu diaktifkan kembali!", ephemeral=True)
+            await interaction.response.send_message("🔔 Tag pangkat di sebelah namamu diaktifkan kembali!", ephemeral=True)
         else:
             await interaction.response.send_message(
-                f"🔔 Tag level diaktifkan! Khusus Server Owner, salin nickname ini ke profil servermu: `{new_nick}`",
+                f"🔔 Tag pangkat diaktifkan! Khusus Server Owner, salin nickname ini ke profil servermu: `{new_nick}`",
                 ephemeral=True,
             )
 

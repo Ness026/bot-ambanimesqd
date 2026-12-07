@@ -173,7 +173,7 @@ def parse_intro_fields(biodata: str):
     return anime_hobby_lines, bio_lines
 
 
-# 4. Bersihkan emoji dari nama role & hapus tag [Level] sebelum cetak KTP
+# 4. Bersihkan emoji dari nama role & hapus tag pangkat/level sebelum cetak KTP
 def clean_role_name(name: str) -> str:
     cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
     cleaned = cleaned.replace("•", "").strip(" -•|")
@@ -182,7 +182,7 @@ def clean_role_name(name: str) -> str:
 
 def clean_display_name(name: str, fallback: str) -> str:
     without_tag = re.sub(
-        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+Lv\.\d+\]$",
+        r"\s*\[(?:Wibu|Creator|Kreator|Gaming|Gamer|🌸|🎬|🎮)\s+(?:Lv\.\d+|(?:Wibu|Kreator|Creator|Gamer|Gaming)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh))\]$",
         "",
         name,
         flags=re.IGNORECASE,
