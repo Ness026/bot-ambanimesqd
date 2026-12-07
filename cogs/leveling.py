@@ -1,0 +1,388 @@
+import random
+import re
+import sqlite3
+import time
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+DB_PATH = "database.db"
+
+# Cooldown XP per user (detik) di RAM agar SQLite sangat ringan di 1 vCPU
+XP_COOLDOWN = 40
+_user_cooldowns: dict[int, float] = {}
+
+# Tingkatan level yang otomatis mendapat Role khusus
+MILESTONE_LEVELS = [1, 5, 10, 20, 30, 50]
+
+TRACK_META = {
+    "wibu": {"label": "Wibu", "emoji": "🌸", "color": discord.Color.from_rgb(216, 168, 90)},
+    "creator": {"label": "Creator", "emoji": "🎬", "color": discord.Color.from_rgb(235, 111, 146)},
+    "gaming": {"label": "Gaming", "emoji": "🎮", "color": discord.Color.from_rgb(88, 101, 242)},
+}
+
+
+def init_leveling_db():
+    """Hapus tabel bekas fitur surat & buat tabel level 3 kategori di database.db."""
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("DROP TABLE IF EXISTS pending_letters")
+        conn.execute("DROP TABLE IF EXISTS letter_cooldowns")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_levels (
+                user_id INTEGER PRIMARY KEY,
+                wibu_xp INTEGER DEFAULT 0,
+                wibu_lvl INTEGER DEFAULT 1,
+                creator_xp INTEGER DEFAULT 0,
+                creator_lvl INTEGER DEFAULT 1,
+                gaming_xp INTEGER DEFAULT 0,
+                gaming_lvl INTEGER DEFAULT 1,
+                show_nick INTEGER DEFAULT 1
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS channel_tracks (
+                target_id INTEGER PRIMARY KEY,
+                track TEXT NOT NULL
+            )
+            """
+        )
+
+
+def xp_for_next_level(level: int) -> int:
+    """Rumus XP per level (Lv 1 = 80 XP, Lv 2 = 160 XP, dst. agar awal terasa cepat naik)."""
+    return level * 80
+
+
+def make_progress_bar(current_xp: int, needed_xp: int, length: int = 10) -> str:
+    ratio = min(max(current_xp / max(needed_xp, 1), 0.0), 1.0)
+    filled = int(round(ratio * length))
+    return "▰" * filled + "▱" * (length - filled)
+
+
+def get_user_stats(user_id: int) -> dict:
+    with sqlite3.connect(DB_PATH) as conn:
+        cur = conn.execute(
+            """
+            SELECT wibu_xp, wibu_lvl, creator_xp, creator_lvl, gaming_xp, gaming_lvl, show_nick
+            FROM user_levels WHERE user_id = ?
+            """,
+            (user_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.execute("INSERT OR IGNORE INTO user_levels (user_id) VALUES (?)", (user_id,))
+            return {
+                "wibu_xp": 0, "wibu_lvl": 1,
+                "creator_xp": 0, "creator_lvl": 1,
+                "gaming_xp": 0, "gaming_lvl": 1,
+                "show_nick": 1,
+            }
+        return {
+            "wibu_xp": row[0], "wibu_lvl": row[1],
+            "creator_xp": row[2], "creator_lvl": row[3],
+            "gaming_xp": row[4], "gaming_lvl": row[5],
+            "show_nick": row[6],
+        }
+
+
+def detect_channel_track(channel: discord.abc.GuildChannel) -> str:
+    """Menentukan kategori XP berdasarkan setting admin atau nama channel otomatis."""
+    with sqlite3.connect(DB_PATH) as conn:
+        cur = conn.execute("SELECT track FROM channel_tracks WHERE target_id = ?", (channel.id,))
+        row = cur.fetchone()
+        if row:
+            return row[0]
+
+        if getattr(channel, "category_id", None):
+            cur = conn.execute("SELECT track FROM channel_tracks WHERE target_id = ?", (channel.category_id,))
+            row = cur.fetchone()
+            if row:
+                return row[0]
+
+    name = channel.name.lower()
+    if any(k in name for k in ("game", "gaming", "hok", "mlbb", "mabar", "rank", "ff", "push")):
+        return "gaming"
+    if any(k in name for k in ("edit", "creator", "preset", "vault", "karya", "amv", "jj", "showcase", "mentahan")):
+        return "creator"
+    return "wibu"
+
+
+def get_highest_track(stats: dict) -> tuple[str, int]:
+    """Mencari kategori dengan level tertinggi untuk dipajang di sebelah username."""
+    candidates = [
+        ("creator", stats["creator_lvl"], stats["creator_xp"]),
+        ("gaming", stats["gaming_lvl"], stats["gaming_xp"]),
+        ("wibu", stats["wibu_lvl"], stats["wibu_xp"]),
+    ]
+    candidates.sort(key=lambda x: (x[1], x[2]), reverse=True)
+    return candidates[0][0], candidates[0][1]
+
+
+def strip_existing_tag(display_name: str) -> str:
+    """Menghapus tag lama seperti ' [Wibu Lv.2]' sebelum memasang tag baru."""
+    return re.sub(r"\s*\[(?:Wibu|Creator|Gaming)\s+Lv\.\d+\]$", "", display_name, flags=re.IGNORECASE).strip()
+
+
+async def update_member_badge_and_role(member: discord.Member, track: str, new_level: int, stats: dict):
+    """Memperbarui tag level di sebelah nickname & memasang role milestone."""
+    # 1. Update Nickname: "Nama [Gaming Lv.4]" (Maksimal 32 karakter sesuai batas Discord)
+    if stats.get("show_nick", 1) == 1 and member.id != member.guild.owner_id:
+        top_track, top_lvl = get_highest_track(stats)
+        tag = f" [{TRACK_META[top_track]['label']} Lv.{top_lvl}]"
+        base_name = strip_existing_tag(member.display_name)
+        max_base_len = 32 - len(tag)
+        trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
+        new_nick = f"{trimmed_base}{tag}"
+
+        if member.nick != new_nick:
+            try:
+                await member.edit(nick=new_nick, reason="Auto-update Level Badge")
+            except discord.Forbidden:
+                pass
+
+    # 2. Pasang Role Milestone jika mencapai level tertentu (Lv 1, 5, 10, 20, 30, 50)
+    eligible_milestones = [m for m in MILESTONE_LEVELS if m <= new_level]
+    if not eligible_milestones:
+        return
+
+    target_milestone = max(eligible_milestones)
+    label = TRACK_META[track]["label"]
+    target_role_name = f"{label} Lv. {target_milestone}"
+
+    target_role = discord.utils.get(member.guild.roles, name=target_role_name)
+    if not target_role:
+        try:
+            target_role = await member.guild.create_role(
+                name=target_role_name,
+                color=TRACK_META[track]["color"],
+                reason="Auto-create AMBANIMESQD Level Role",
+            )
+        except discord.Forbidden:
+            return
+
+    old_roles = [
+        r for r in member.roles
+        if r.name.startswith(f"{label} Lv. ") and r.id != target_role.id
+    ]
+    try:
+        if old_roles:
+            await member.remove_roles(*old_roles, reason="Naik tingkat role level")
+        if target_role not in member.roles:
+            await member.add_roles(target_role, reason="Mencapai milestone level")
+    except discord.Forbidden:
+        pass
+
+
+class LevelingCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        init_leveling_db()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.guild:
+            return
+        if message.content.startswith("!"):
+            return
+
+        now = time.time()
+        last_time = _user_cooldowns.get(message.author.id, 0)
+        if now - last_time < XP_COOLDOWN:
+            return
+        _user_cooldowns[message.author.id] = now
+
+        track = detect_channel_track(message.channel)
+        xp_gain = random.randint(15, 25)
+        stats = get_user_stats(message.author.id)
+
+        xp_col = f"{track}_xp"
+        lvl_col = f"{track}_lvl"
+
+        current_xp = stats[xp_col] + xp_gain
+        current_lvl = stats[lvl_col]
+        leveled_up = False
+
+        while current_xp >= xp_for_next_level(current_lvl):
+            current_xp -= xp_for_next_level(current_lvl)
+            current_lvl += 1
+            leveled_up = True
+
+        stats[xp_col] = current_xp
+        stats[lvl_col] = current_lvl
+
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                f"UPDATE user_levels SET {xp_col} = ?, {lvl_col} = ? WHERE user_id = ?",
+                (current_xp, current_lvl, message.author.id),
+            )
+
+        has_tag = bool(re.search(r"\[(?:Wibu|Creator|Gaming)\s+Lv\.\d+\]$", message.author.display_name, re.IGNORECASE))
+        if leveled_up or (not has_tag and stats["show_nick"] == 1):
+            await update_member_badge_and_role(message.author, track, current_lvl, stats)
+
+        if leveled_up:
+            meta = TRACK_META[track]
+            embed = discord.Embed(
+                description=(
+                    f"{meta['emoji']} **LEVEL UP!** {message.author.mention} naik ke "
+                    f"**{meta['label']} Lv. {current_lvl}**!\n"
+                    f"Terus aktif di server untuk membuka gelar & role berikutnya."
+                ),
+                color=meta["color"],
+            )
+            await message.channel.send(embed=embed, delete_after=15)
+
+    @app_commands.command(name="level", description="Cek level Wibu, Creator, dan Gaming kamu atau member lain")
+    @app_commands.describe(member="Pilih member yang ingin dicek (kosongkan untuk cek diri sendiri)")
+    async def check_level(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        target = member or interaction.user
+        stats = get_user_stats(target.id)
+        top_track, top_lvl = get_highest_track(stats)
+
+        embed = discord.Embed(
+            title=f"📊 Kartu Aktivitas — {strip_existing_tag(target.display_name)}",
+            description=f"Gelar Utama: **{TRACK_META[top_track]['emoji']} {TRACK_META[top_track]['label']} Lv. {top_lvl}**",
+            color=TRACK_META[top_track]["color"],
+        )
+        embed.set_thumbnail(url=target.display_avatar.url)
+
+        for key in ("wibu", "creator", "gaming"):
+            meta = TRACK_META[key]
+            lvl = stats[f"{key}_lvl"]
+            xp = stats[f"{key}_xp"]
+            needed = xp_for_next_level(lvl)
+            bar = make_progress_bar(xp, needed)
+            embed.add_field(
+                name=f"{meta['emoji']} {meta['label']} — Lv. {lvl}",
+                value=f"`{bar}` **{xp}/{needed} XP**",
+                inline=False,
+            )
+
+        embed.set_footer(text="AMBANIMESQD Activity System • Chat di channel terkait untuk naik level")
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="leaderboard", description="Lihat peringkat member paling aktif di AMBANIMESQD")
+    @app_commands.describe(kategori="Pilih kategori peringkat")
+    @app_commands.choices(
+        kategori=[
+            app_commands.Choice(name="🌸 Wibu (Anime)", value="wibu"),
+            app_commands.Choice(name="🎬 Creator (Editing)", value="creator"),
+            app_commands.Choice(name="🎮 Gaming (HoK / MLBB)", value="gaming"),
+        ]
+    )
+    async def leaderboard(self, interaction: discord.Interaction, kategori: str = "wibu"):
+        meta = TRACK_META[kategori]
+        lvl_col = f"{kategori}_lvl"
+        xp_col = f"{kategori}_xp"
+
+        with sqlite3.connect(DB_PATH) as conn:
+            cur = conn.execute(
+                f"SELECT user_id, {lvl_col}, {xp_col} FROM user_levels ORDER BY {lvl_col} DESC, {xp_col} DESC LIMIT 10"
+            )
+            rows = cur.fetchall()
+
+        if not rows:
+            return await interaction.response.send_message("Belum ada data aktivitas tercatat.", ephemeral=True)
+
+        lines = []
+        medals = ["🥇", "🥈", "🥉"]
+        for idx, (uid, lvl, xp) in enumerate(rows, start=1):
+            prefix = medals[idx - 1] if idx <= 3 else f"`#{idx}`"
+            member = interaction.guild.get_member(uid)
+            name = strip_existing_tag(member.display_name) if member else f"User ({uid})"
+            lines.append(f"{prefix} **{name}** — Lv. **{lvl}** (`{xp} XP`)")
+
+        embed = discord.Embed(
+            title=f"{meta['emoji']} Top 10 {meta['label']} — AMBANIMESQD",
+            description="\n".join(lines),
+            color=meta["color"],
+        )
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="toggle-badge", description="Tampilkan atau sembunyikan tag [Level] di sebelah namamu")
+    async def toggle_badge(self, interaction: discord.Interaction):
+        stats = get_user_stats(interaction.user.id)
+        new_val = 0 if stats["show_nick"] == 1 else 1
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("UPDATE user_levels SET show_nick = ? WHERE user_id = ?", (new_val, interaction.user.id))
+
+        if new_val == 0 and interaction.user.id != interaction.guild.owner_id:
+            clean = strip_existing_tag(interaction.user.display_name)
+            try:
+                await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag level")
+            except discord.Forbidden:
+                pass
+            return await interaction.response.send_message("🔕 Tag level di sebelah namamu disembunyikan.", ephemeral=True)
+
+        stats["show_nick"] = 1
+        top_track, top_lvl = get_highest_track(stats)
+        await update_member_badge_and_role(interaction.user, top_track, top_lvl, stats)
+        await interaction.response.send_message("🔔 Tag level di sebelah namamu diaktifkan kembali!", ephemeral=True)
+
+    @app_commands.command(name="set-channel-xp", description="[Admin] Atur kategori XP untuk channel ini")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(kategori="Pilih jenis XP yang didapat saat chat di channel ini")
+    @app_commands.choices(
+        kategori=[
+            app_commands.Choice(name="🌸 Wibu (Anime)", value="wibu"),
+            app_commands.Choice(name="🎬 Creator (Editing)", value="creator"),
+            app_commands.Choice(name="🎮 Gaming (HoK / MLBB)", value="gaming"),
+        ]
+    )
+    async def set_channel_xp(self, interaction: discord.Interaction, kategori: str):
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                "INSERT INTO channel_tracks (target_id, track) VALUES (?, ?) ON CONFLICT(target_id) DO UPDATE SET track = excluded.track",
+                (interaction.channel.id, kategori),
+            )
+        meta = TRACK_META[kategori]
+        await interaction.response.send_message(
+            f"✅ Channel {interaction.channel.mention} sekarang memberikan **{meta['emoji']} {meta['label']} XP**!",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="tambah-xp", description="[Admin] Beri bonus XP ke member aktif atau pemenang event")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(member="Member penerima XP", kategori="Kategori XP", jumlah="Jumlah XP (contoh: 100)")
+    @app_commands.choices(
+        kategori=[
+            app_commands.Choice(name="🌸 Wibu (Anime)", value="wibu"),
+            app_commands.Choice(name="🎬 Creator (Editing)", value="creator"),
+            app_commands.Choice(name="🎮 Gaming (HoK / MLBB)", value="gaming"),
+        ]
+    )
+    async def tambah_xp(self, interaction: discord.Interaction, member: discord.Member, kategori: str, jumlah: int):
+        stats = get_user_stats(member.id)
+        xp_col = f"{kategori}_xp"
+        lvl_col = f"{kategori}_lvl"
+
+        current_xp = max(0, stats[xp_col] + jumlah)
+        current_lvl = stats[lvl_col]
+
+        while current_xp >= xp_for_next_level(current_lvl):
+            current_xp -= xp_for_next_level(current_lvl)
+            current_lvl += 1
+
+        stats[xp_col] = current_xp
+        stats[lvl_col] = current_lvl
+
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                f"UPDATE user_levels SET {xp_col} = ?, {lvl_col} = ? WHERE user_id = ?",
+                (current_xp, current_lvl, member.id),
+            )
+
+        await update_member_badge_and_role(member, kategori, current_lvl, stats)
+        meta = TRACK_META[kategori]
+        await interaction.response.send_message(
+            f"✅ Berhasil menambahkan **{jumlah} XP** ke {member.mention} (Sekarang **{meta['emoji']} {meta['label']} Lv. {current_lvl}**).",
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(LevelingCog(bot))

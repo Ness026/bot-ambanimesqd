@@ -30,21 +30,15 @@ KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "0").strip() or "0")
 MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "0").strip() or "0")
 MALE_ROLE_ID = int(os.getenv("MALE_ROLE_ID", "0").strip() or "0")
 FEMALE_ROLE_ID = int(os.getenv("FEMALE_ROLE_ID", "0").strip() or "0")
-LETTER_LOG_CHANNEL_ID = int(os.getenv("LETTER_LOG_CHANNEL_ID", "0").strip() or "0")
-POSTBOX_CHANNEL_ID = int(os.getenv("POSTBOX_CHANNEL_ID", "0").strip() or "0")
-SURAT_CHANNEL_ID = int(os.getenv("SURAT_CHANNEL_ID", "0").strip() or "0")
 
 # Tautan resmi portal website AMBANIMESQD
 WEB_URL = "https://ambanimesqd.dpdns.org/"
 MEMBER_WEB_URL = "https://ambanimesqd.dpdns.org/member.html"
-VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/#bahan-edit"
+VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/vault.html"
 
 # Channel yang dilewati oleh auto-reply sapaan santai agar tetap bersih
 CASUAL_IGNORED_CHANNELS = {
-    ch_id for ch_id in (
-        INTRO_CHANNEL_ID, KTP_CHANNEL_ID,
-        LETTER_LOG_CHANNEL_ID, POSTBOX_CHANNEL_ID, SURAT_CHANNEL_ID
-    ) if ch_id
+    ch_id for ch_id in (INTRO_CHANNEL_ID, KTP_CHANNEL_ID) if ch_id
 }
 
 # Kata kunci pencocokan role server AMBANIMESQD
@@ -98,7 +92,7 @@ class WebLinkView(discord.ui.View):
             url=MEMBER_WEB_URL
         ))
         self.add_item(discord.ui.Button(
-            label="Gudang Bahan Edit",
+            label="Creator Vault",
             emoji="📁",
             style=discord.ButtonStyle.link,
             url=VAULT_WEB_URL
@@ -176,7 +170,7 @@ def parse_intro_fields(biodata: str):
     return anime_hobby_lines, bio_lines
 
 
-# 4. Bersihkan emoji dari nama role & ubah font unik nama member jadi huruf normal
+# 4. Bersihkan emoji dari nama role & hapus tag [Level] sebelum cetak KTP
 def clean_role_name(name: str) -> str:
     cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
     cleaned = cleaned.replace("•", "").strip(" -•|")
@@ -184,7 +178,9 @@ def clean_role_name(name: str) -> str:
 
 
 def clean_display_name(name: str, fallback: str) -> str:
-    normalized = unicodedata.normalize("NFKD", name)
+    # Hapus tag level seperti " [Gaming Lv.4]" agar tampilan KTP tetap rapi
+    without_tag = re.sub(r"\s*\[(?:Wibu|Creator|Gaming)\s+Lv\.\d+\]$", "", name, flags=re.IGNORECASE)
+    normalized = unicodedata.normalize("NFKD", without_tag)
     cleaned = "".join(ch for ch in normalized if 32 <= ord(ch) <= 126).strip()
     return cleaned[:16] if cleaned else fallback[:16]
 
@@ -405,13 +401,11 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
         except Exception as e:
             print(f"Error saat mengatur role: {e}")
 
-        # Ambil data member terbaru dari Discord agar role yang baru masuk langsung tampil di kartu pertama
         try:
             member = await interaction.guild.fetch_member(member.id)
         except Exception:
             pass
 
-        # Simpan data ke Supabase (termasuk avatar & role kartu untuk ditampilkan di web)
         card_roles = get_member_card_roles(member)
         member_number = await save_member_data(
             member, self.asal.value, self.gender.value,
@@ -419,7 +413,6 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
             card_roles
         )
 
-        # Render ID Card
         data = (member_number, self.asal.value, self.gender.value,
                 self.umur_zodiak.value, self.waifu_husbu.value, self.biodata.value)
         card_buffer = await generate_id_card(member, data)
@@ -427,7 +420,6 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
 
         role_text = ", ".join(f"**{r}**" for r in role_info) if role_info else "member"
 
-        # Kirim ke channel hasil ID Card
         ktp_channel = interaction.guild.get_channel(KTP_CHANNEL_ID)
         if ktp_channel:
             await ktp_channel.send(
@@ -464,14 +456,14 @@ class IntroButtonView(discord.ui.View):
         await interaction.response.send_modal(IntroModal())
 
 
-# 9. Inisialisasi Bot (Supabase Pool + Status Activity Polos + Cog Surat)
+# 9. Inisialisasi Bot (Supabase Pool + Cog Leveling Aktivitas)
 class AmbanimesqdBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True
         intents.message_content = True
 
-        activity = discord.CustomActivity(name="•/ktp •/surat •/web •ambanimesqd.dpdns.org")
+        activity = discord.CustomActivity(name="•/ktp •/level •/web •ambanimesqd.dpdns.org")
 
         super().__init__(
             command_prefix="!",
@@ -484,8 +476,8 @@ class AmbanimesqdBot(commands.Bot):
         await init_db_pool()
         print("Koneksi Supabase berhasil diinisialisasi!")
         self.add_view(IntroButtonView())
-        await self.load_extension("cogs.surat")
-        print("Cog cogs.surat berhasil dimuat!")
+        await self.load_extension("cogs.leveling")
+        print("Cog cogs.leveling berhasil dimuat!")
         await self.tree.sync()
 
     async def close(self):
@@ -499,7 +491,7 @@ class AmbanimesqdBot(commands.Bot):
 bot = AmbanimesqdBot()
 
 
-# Event: Auto-reply fitur intro/kartu/website (Embed) + sapaan lengkap & waktu/libur (teks reply biasa)
+# Event: Auto-reply fitur intro/kartu/website (Embed) + sapaan lengkap & waktu/libur
 @bot.event
 async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
@@ -544,7 +536,7 @@ async def on_message(message: discord.Message):
 
     # --- B. Auto-reply Embed untuk Website, Preset CC, & Gudang Bahan Edit ---
     if re.search(
-        r"\b(web|website|portal|bahan\s+edit|mentahan|preset|colour\s+grading|color\s+grading)\b",
+        r"\b(web|website|portal|bahan\s+edit|mentahan|preset|colour\s+grading|color\s+grading|vault)\b",
         content,
         re.IGNORECASE
     ):
@@ -570,8 +562,6 @@ async def on_message(message: discord.Message):
 
     # --- C. Auto-reply Teks Biasa (Berlaku untuk semua role) ---
     if message.channel.id in CASUAL_IGNORED_CHANNELS:
-        return
-    if re.search(r"\b(surat|confess)\b", content, re.IGNORECASE):
         return
 
     mention = message.author.mention
@@ -702,7 +692,7 @@ async def web_command(interaction: discord.Interaction):
         description=(
             f"Jelajahi markas digital resmi **AMBANIMESQD Community** di {WEB_URL}:\n\n"
             "• **Direktori Member:** Lihat profil & Kartu Identitas seluruh member resmi.\n"
-            "• **Editing Vault Gratis:** Unduh preset *colour grading* (CC), mentahan anime 60FPS, SFX, dan font.\n"
+            "• **Creator Vault:** Unduh preset *colour grading* (CC), mentahan anime 60FPS, SFX, dan font.\n"
             "• **Panduan & Galeri:** Baca tutorial editing TikTok, peraturan komunitas, dan arsip poster."
         ),
         color=0xD4AF37
@@ -729,7 +719,7 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
     card_buffer = await generate_id_card(target, data)
     file = discord.File(fp=card_buffer, filename=f"ktp_{target.id}.png")
     await interaction.followup.send(
-        content=f"🪪 **KARTU IDENTITAS AMBANIMESQD — {target.display_name}**",
+        content=f"🪪 **KARTU IDENTITAS AMBANIMESQD — {clean_display_name(target.display_name, target.name)}**",
         file=file,
         view=MemberDirectoryView()
     )
