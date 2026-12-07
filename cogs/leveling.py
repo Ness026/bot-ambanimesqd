@@ -175,12 +175,12 @@ def clean_role_for_web(name: str) -> str:
 def collect_web_roles(member: discord.Member) -> list[str]:
     """Ambil role kartu + 1 role pangkat aktif untuk disinkronkan ke direktori member website."""
     card_roles = [
-        clean_role_name_local(r.name)
+        clean_role_for_web(r.name)
         for r in reversed(member.roles)
         if any(k in r.name.upper() for k in KARTU_KEYWORDS)
     ]
     rank_roles = [
-        clean_role_name_local(r.name)
+        clean_role_for_web(r.name)
         for r in reversed(member.roles)
         if re.search(
             r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
@@ -193,10 +193,6 @@ def collect_web_roles(member: discord.Member) -> list[str]:
         if item and item not in combined:
             combined.append(item)
     return combined
-
-
-def clean_role_name_local(name: str) -> str:
-    return clean_role_for_web(name)
 
 
 async def sync_to_website_directory(member: discord.Member):
@@ -616,6 +612,8 @@ class LevelingCog(commands.Cog):
         ]
     )
     async def set_main_track(self, interaction: discord.Interaction, pilihan: str):
+        await interaction.response.defer(ephemeral=True)
+
         stats = self.get_user_stats(interaction.user.id)
         stats["main_track"] = pilihan
         with self.db:
@@ -637,7 +635,7 @@ class LevelingCog(commands.Cog):
         if not nick_updated and stats["show_nick"] == 1:
             msg += f"\n👑 *Khusus Server Owner, salin nickname barumu:* `{new_nick}`"
 
-        await interaction.response.send_message(msg, ephemeral=True)
+        await interaction.followup.send(msg, ephemeral=True)
 
     @app_commands.command(name="level", description="Cek level & pangkat Wibu, Kreator, dan Gamer kamu atau member lain")
     @app_commands.describe(member="Pilih member yang ingin dicek (kosongkan untuk cek diri sendiri)")
@@ -710,6 +708,8 @@ class LevelingCog(commands.Cog):
 
     @app_commands.command(name="toggle-badge", description="Tampilkan atau sembunyikan tag pangkat di sebelah namamu")
     async def toggle_badge(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
         stats = self.get_user_stats(interaction.user.id)
         new_val = 0 if stats["show_nick"] == 1 else 1
         stats["show_nick"] = new_val
@@ -721,16 +721,16 @@ class LevelingCog(commands.Cog):
         if new_val == 0:
             clean = strip_existing_tag(interaction.user.display_name)
             if is_owner:
-                return await interaction.response.send_message(
+                return await interaction.followup.send(
                     f"🔕 Tag pangkat dinonaktifkan. Khusus Server Owner, hapus tag secara manual menjadi: `{clean}`",
                     ephemeral=True,
                 )
             try:
                 await interaction.user.edit(nick=clean, reason="Member menonaktifkan tag pangkat")
                 await sync_to_website_directory(interaction.user)
-                return await interaction.response.send_message("🔕 Tag pangkat di sebelah namamu disembunyikan.", ephemeral=True)
+                return await interaction.followup.send("🔕 Tag pangkat di sebelah namamu disembunyikan.", ephemeral=True)
             except Exception:
-                return await interaction.response.send_message(
+                return await interaction.followup.send(
                     f"🔕 Tag pangkat dinonaktifkan. Ubah nickname secara manual menjadi: `{clean}`",
                     ephemeral=True,
                 )
@@ -740,9 +740,9 @@ class LevelingCog(commands.Cog):
             interaction.user, primary_track, primary_lvl, stats
         )
         if nick_updated:
-            await interaction.response.send_message("🔔 Tag pangkat di sebelah namamu diaktifkan kembali!", ephemeral=True)
+            await interaction.followup.send("🔔 Tag pangkat di sebelah namamu diaktifkan kembali!", ephemeral=True)
         else:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"🔔 Tag pangkat diaktifkan! Khusus Server Owner, salin nickname ini ke profil servermu: `{new_nick}`",
                 ephemeral=True,
             )
@@ -790,6 +790,8 @@ class LevelingCog(commands.Cog):
         ]
     )
     async def tambah_xp(self, interaction: discord.Interaction, member: discord.Member, kategori: str, jumlah: int):
+        await interaction.response.defer(ephemeral=True)
+
         stats = self.get_user_stats(member.id)
         xp_col = f"{kategori}_xp"
         lvl_col = f"{kategori}_lvl"
@@ -813,7 +815,7 @@ class LevelingCog(commands.Cog):
         primary_track, primary_lvl = self.resolve_primary_track(stats, member, fallback_track=kategori)
         await self.update_member_badge_and_role(member, primary_track, primary_lvl, stats)
         _, tier_role = get_luxury_badge_parts(kategori, current_lvl)
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"✅ Berhasil menambahkan **{jumlah} XP** ke {member.mention} (Sekarang **{tier_role} • Lv. {current_lvl}**).",
             ephemeral=True,
         )
