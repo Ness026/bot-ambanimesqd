@@ -149,7 +149,7 @@ def parse_intro_fields(biodata: str):
     bio_lines = []
 
     anime_hobby_pattern = re.compile(
-        r"^[\-\•\*\s]*(?:anime|fav(?:orit|orite)?\s*anime|hobi|hobby|hobbies|manga)\s*[:\-]?\s*",
+        r"^[\-\•\*\s]*(?:anime(?:\s*fav(?:orit|orite)?)?|fav(?:orit|orite)?(?:\s*anime)?|hobi|hobbi|hobby|hobbies|manga)\s*[:\-]?\s*",
         re.IGNORECASE
     )
     bio_prefix_pattern = re.compile(
@@ -302,7 +302,7 @@ def draw_fitted_multiline(
     min_size: int,
     max_lines: int,
     fill: tuple,
-    line_spacing_ratio: float = 1.30,
+    line_spacing_ratio: float = 1.28,
     v_center: bool = False,
 ):
     """Membungkus teks panjang berdasarkan piksel & menyesuaikan ukuran font agar tidak pernah keluar kotak."""
@@ -338,7 +338,7 @@ def draw_fitted_multiline(
 
 
 # 6. Gambar kapsul (pill badge) role di ruang luas bawah judul kotak Baris 1
-def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=66):
+def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=68):
     if not roles:
         return
 
@@ -410,17 +410,17 @@ def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=
         y += pill_h + gap_y
 
 
-# 7. Gambar 3 lencana Profesi & Level tepat di dalam 3 kapsul Baris 2
+# 7. Gambar 3 lencana Profesi & Level tepat mengisi 3 kapsul Baris 2
 def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: int, font):
     slots = [
-        (896, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 225), (216, 168, 90, 255), (245, 214, 146, 255)),
-        (1016, f"KREATOR LV. {creator_lvl}", (56, 26, 36, 225), (235, 111, 146, 255), (250, 214, 224, 255)),
-        (1136, f"GAMER LV. {gaming_lvl}", (26, 32, 60, 225), (124, 138, 255, 255), (222, 228, 255, 255)),
+        (896, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 235), (216, 168, 90, 255), (245, 214, 146, 255)),
+        (1016, f"KREATOR LV. {creator_lvl}", (56, 26, 36, 235), (235, 111, 146, 255), (250, 214, 224, 255)),
+        (1136, f"GAMER LV. {gaming_lvl}", (26, 32, 60, 235), (124, 138, 255, 255), (222, 228, 255, 255)),
     ]
 
     cy = 363
-    half_w = 51
-    half_h = 15
+    half_w = 54
+    half_h = 16
 
     for cx, label, fill_c, border_c, text_c in slots:
         draw.rounded_rectangle(
@@ -459,26 +459,35 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     ivory = (244, 239, 230, 255)
     soft_gray = (195, 188, 178, 255)
 
-    # --- A. Foto Profil (Avatar) Bulat di Dalam Bingkai Cermin ---
+    # --- A. Foto Profil (Avatar) Bulat Presisi Penuh di Dalam Bingkai Cermin ---
+    avatar_size = 162
+    avatar_x, avatar_y = 147, 213
     avatar_bytes = await member.display_avatar.with_size(256).read()
-    avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize((152, 152), Image.Resampling.LANCZOS)
+    avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize(
+        (avatar_size, avatar_size), Image.Resampling.LANCZOS
+    )
 
-    mask = Image.new("L", (152, 152), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, 152, 152), fill=255)
-    base.paste(avatar, (152, 213), mask)
+    mask = Image.new("L", (avatar_size, avatar_size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, avatar_size - 1, avatar_size - 1), fill=255)
+    base.paste(avatar, (avatar_x, avatar_y), mask)
+    draw.ellipse(
+        [avatar_x, avatar_y, avatar_x + avatar_size - 1, avatar_y + avatar_size - 1],
+        outline=(196, 158, 86, 255),
+        width=2,
+    )
 
     # --- B. ID Discord di Kiri Atas ---
-    draw.text((374, 102), str(member.id), font=font_id, fill=soft_gray)
+    draw.text((344, 102), str(member.id), font=font_id, fill=soft_gray)
 
     # --- C. Panel Kiri (Nama, Username, Asal, Member Sejak, Gender) ---
     display_name = clean_display_name(member.display_name, member.name)
-    draw_single_line_fit(draw, display_name, 228, 428, 280, "assets/Poppins-Bold.ttf", 28, 20, ivory, anchor="mm")
-    draw_single_line_fit(draw, f"@{member.name}", 228, 458, 280, "assets/Poppins-Regular.ttf", 18, 13, soft_gray, anchor="mm")
+    draw_single_line_fit(draw, display_name, 228, 417, 280, "assets/Poppins-Bold.ttf", 26, 19, ivory, anchor="mm")
+    draw_single_line_fit(draw, f"@{member.name}", 228, 445, 280, "assets/Poppins-Regular.ttf", 17, 13, soft_gray, anchor="mm")
 
     joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
-    draw_single_line_fit(draw, asal.strip(), 90, 515, 280, "assets/Poppins-Bold.ttf", 20, 14, ivory)
-    draw.text((90, 568), joined_str, font=font_val, fill=ivory)
-    draw_single_line_fit(draw, gender.strip(), 90, 621, 280, "assets/Poppins-Bold.ttf", 20, 14, ivory)
+    draw_single_line_fit(draw, asal.strip(), 90, 500, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
+    draw.text((90, 553), joined_str, font=ImageFont.truetype("assets/Poppins-Bold.ttf", 19), fill=ivory)
+    draw_single_line_fit(draw, gender.strip(), 90, 608, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
 
     # --- D. Pisahkan teks Anime & Hobi vs Biodata Intro ---
     anime_hobby_lines, bio_lines = parse_intro_fields(biodata)
@@ -487,7 +496,7 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     role_kartu = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in KARTU_KEYWORDS)]
     role_anime = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in ANIME_KEYWORDS)]
 
-    draw_role_pills(draw, role_kartu, start_x=440, start_y=234, max_x=788, font_path="assets/Poppins-Bold.ttf", box_height=66)
+    draw_role_pills(draw, role_kartu, start_x=442, start_y=232, max_x=786, font_path="assets/Poppins-Bold.ttf", box_height=68)
 
     if anime_hobby_lines:
         combined_ah = " • ".join(anime_hobby_lines)
@@ -495,49 +504,45 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
             draw,
             combined_ah,
             x=848,
-            y=234,
+            y=232,
             max_width=346,
-            max_height=66,
+            max_height=68,
             font_path="assets/Poppins-Regular.ttf",
             start_size=17,
             min_size=13,
             max_lines=3,
             fill=ivory,
-            line_spacing_ratio=1.26,
+            line_spacing_ratio=1.24,
             v_center=False,
         )
     else:
-        draw_role_pills(draw, role_anime, start_x=848, start_y=234, max_x=1196, font_path="assets/Poppins-Bold.ttf", box_height=66)
+        draw_role_pills(draw, role_anime, start_x=848, start_y=232, max_x=1194, font_path="assets/Poppins-Bold.ttf", box_height=68)
 
     # --- F. Baris 2: Kotak Profesi & Level (Wibu, Kreator, Gamer) ---
     draw_profession_levels(draw, wibu_lvl, creator_lvl, gaming_lvl, font_level)
 
-    # --- G. Baris 3: Kotak Biodata Intro (Tepat di antara garis judul & ornamen bawah) ---
+    # --- G. Baris 3: Kotak Biodata Intro (Rapi di antara garis judul & ukiran bawah) ---
     bio_text = " ".join(bio_lines) if bio_lines else "Member resmi AMBANIMESQD."
     bio_color = ivory if bio_lines else soft_gray
-    draw_fitted_multiline(
+    draw_single_line_fit(
         draw,
         bio_text,
         x=442,
-        y=455,
-        max_width=752,
-        max_height=34,
+        y=454,
+        max_width=750,
         font_path="assets/Poppins-Regular.ttf",
         start_size=16,
         min_size=12,
-        max_lines=2,
         fill=bio_color,
-        line_spacing_ratio=1.20,
-        v_center=True,
     )
 
-    # --- H. Baris 4: 3 Kotak Bawah (Umur/Zodiak, Waifu/Husbu, Nomor Member) ---
+    # --- H. Baris 4: 3 Kotak Bawah (Sejajar rata kiri dengan judul masing-masing) ---
     draw_fitted_multiline(
         draw,
         umur_zodiak.strip(),
         x=442,
-        y=575,
-        max_width=220,
+        y=580,
+        max_width=216,
         max_height=42,
         font_path="assets/Poppins-Bold.ttf",
         start_size=20,
@@ -550,9 +555,9 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     draw_fitted_multiline(
         draw,
         waifu_husbu.strip(),
-        x=710,
-        y=575,
-        max_width=220,
+        x=713,
+        y=580,
+        max_width=216,
         max_height=42,
         font_path="assets/Poppins-Bold.ttf",
         start_size=20,
@@ -562,7 +567,7 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
         line_spacing_ratio=1.18,
         v_center=False,
     )
-    draw.text((978, 577), f"Member #{member_number:03d}", font=font_val, fill=ivory)
+    draw.text((983, 580), f"Member #{member_number:03d}", font=font_val, fill=ivory)
 
     # Simpan sebagai JPEG HD teroptimasi (~120-160 KB: jernih & super ringan)
     final_rgb = base.convert("RGB")
