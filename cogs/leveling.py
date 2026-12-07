@@ -123,16 +123,22 @@ def get_highest_track(stats: dict) -> tuple[str, int]:
 
 
 def strip_existing_tag(display_name: str) -> str:
-    """Menghapus tag lama seperti ' [Wibu Lv.2]' sebelum memasang tag baru."""
-    return re.sub(r"\s*\[(?:Wibu|Creator|Gaming)\s+Lv\.\d+\]$", "", display_name, flags=re.IGNORECASE).strip()
+    """Menghapus tag lama seperti ' [Wibu Lv.2]' atau ' [🌸 Lv.2]' sebelum memasang tag baru."""
+    return re.sub(
+        r"\s*\[(?:Wibu|Creator|Gaming|🌸|🎬|🎮)\s+Lv\.\d+\]$",
+        "",
+        display_name,
+        flags=re.IGNORECASE,
+    ).strip()
 
 
 async def update_member_badge_and_role(member: discord.Member, track: str, new_level: int, stats: dict):
-    """Memperbarui tag level di sebelah nickname & memasang role milestone."""
-    # 1. Update Nickname: "Nama [Gaming Lv.4]" (Maksimal 32 karakter sesuai batas Discord)
+    """Memperbarui tag logo level di sebelah nickname & memasang role milestone ber-emoji."""
+    # 1. Update Nickname: "Nama [🌸 Lv.1]" (Maksimal 32 karakter sesuai batas Discord)
     if stats.get("show_nick", 1) == 1 and member.id != member.guild.owner_id:
         top_track, top_lvl = get_highest_track(stats)
-        tag = f" [{TRACK_META[top_track]['label']} Lv.{top_lvl}]"
+        top_emoji = TRACK_META[top_track]["emoji"]
+        tag = f" [{top_emoji} Lv.{top_lvl}]"
         base_name = strip_existing_tag(member.display_name)
         max_base_len = 32 - len(tag)
         trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
@@ -144,14 +150,15 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
             except discord.Forbidden:
                 pass
 
-    # 2. Pasang Role Milestone jika mencapai level tertentu (Lv 1, 5, 10, 20, 30, 50)
+    # 2. Pasang Role Milestone dengan logo emoji: "🌸 Wibu Lv. 1"
     eligible_milestones = [m for m in MILESTONE_LEVELS if m <= new_level]
     if not eligible_milestones:
         return
 
     target_milestone = max(eligible_milestones)
     label = TRACK_META[track]["label"]
-    target_role_name = f"{label} Lv. {target_milestone}"
+    track_emoji = TRACK_META[track]["emoji"]
+    target_role_name = f"{track_emoji} {label} Lv. {target_milestone}"
 
     target_role = discord.utils.get(member.guild.roles, name=target_role_name)
     if not target_role:
@@ -166,7 +173,7 @@ async def update_member_badge_and_role(member: discord.Member, track: str, new_l
 
     old_roles = [
         r for r in member.roles
-        if r.name.startswith(f"{label} Lv. ") and r.id != target_role.id
+        if f"{label} Lv. " in r.name and r.id != target_role.id
     ]
     try:
         if old_roles:
@@ -220,8 +227,13 @@ class LevelingCog(commands.Cog):
                 (current_xp, current_lvl, message.author.id),
             )
 
-        has_tag = bool(re.search(r"\[(?:Wibu|Creator|Gaming)\s+Lv\.\d+\]$", message.author.display_name, re.IGNORECASE))
-        if leveled_up or (not has_tag and stats["show_nick"] == 1):
+        track_emoji = TRACK_META[track]["emoji"]
+        track_label = TRACK_META[track]["label"]
+        has_track_emoji_role = any(r.name.startswith(f"{track_emoji} {track_label} Lv. ") for r in message.author.roles)
+        has_emoji_tag = bool(re.search(r"\[(?:🌸|🎬|🎮)\s+Lv\.\d+\]$", message.author.display_name))
+        need_nick_sync = (not has_emoji_tag) and (stats["show_nick"] == 1) and (message.author.id != message.guild.owner_id)
+
+        if leveled_up or need_nick_sync or not has_track_emoji_role:
             await update_member_badge_and_role(message.author, track, current_lvl, stats)
 
         if leveled_up:
