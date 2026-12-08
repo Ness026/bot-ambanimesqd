@@ -55,13 +55,13 @@ class WebLinkView(discord.ui.View):
     def __init__(self):
         super().__init__()
         self.add_item(discord.ui.Button(
-            label="Official Website",
+            label="Official Portal",
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=WEB_URL
         ))
         self.add_item(discord.ui.Button(
-            label="Member Directory",
+            label="Member Registry",
             emoji="🪪",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
@@ -78,7 +78,7 @@ class MemberDirectoryView(discord.ui.View):
     def __init__(self):
         super().__init__()
         self.add_item(discord.ui.Button(
-            label="View in Web Directory / Lihat di Web",
+            label="View in Registry • Lihat di Direktori",
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
@@ -171,7 +171,7 @@ def get_member_web_roles(member: discord.Member) -> list[str]:
         clean_role_name(r.name)
         for r in reversed(member.roles)
         if re.search(
-            r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand)\s+(?:Novice|Apprentice|Artisan|Virtuoso|Viral|True|Luminary|Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
+            r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand|Viral|True|Edit|Arena|Otaku|Esports|Pro)\s+(?:Novice|Apprentice|Artisan|Virtuoso|Creator|Celebrity|Luminary|Trendsetter|Icon|Contender|All-Rounder|Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
             r.name,
             re.IGNORECASE,
         )
@@ -548,11 +548,11 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     return output
 
 
-# 7. Bilingual Introduction Modal (English & Indonesian)
-class IntroModal(discord.ui.Modal, title="AMBANIMESQD Member Intro / Formulir"):
+# 7. Bilingual Introduction Modal (<= 100 chars placeholder, refined editorial tone)
+class IntroModal(discord.ui.Modal, title="AMBANIMESQD • Member Dossier"):
     asal = discord.ui.TextInput(
-        label="Origin / Asal Domisili",
-        placeholder="e.g. Jakarta, Indonesia / Tokyo, Japan",
+        label="Origin / Domisili",
+        placeholder="e.g. Jakarta, Indonesia / Tokyo",
         max_length=25
     )
     gender = discord.ui.TextInput(
@@ -571,12 +571,12 @@ class IntroModal(discord.ui.Modal, title="AMBANIMESQD Member Intro / Formulir"):
         max_length=20
     )
     biodata = discord.ui.TextInput(
-        label="Favorite Anime, Hobbies & Bio / Biodata",
+        label="Anime, Hobbies & Bio / Biodata",
         style=discord.TextStyle.paragraph,
         placeholder=(
-            "Favorite Anime: Attack on Titan\n"
-            "Hobbies: Anime Editing, Gaming\n"
-            "Bio: Nice to meet everyone! / Salam kenal!"
+            "Anime: Attack on Titan\n"
+            "Hobbies: Editing, Gaming\n"
+            "Bio: Pleased to meet you all."
         ),
         max_length=220
     )
@@ -614,13 +614,13 @@ class IntroModal(discord.ui.Modal, title="AMBANIMESQD Member Intro / Formulir"):
 
         try:
             if roles_to_add:
-                await member.add_roles(*roles_to_add, reason="Completed member intro")
+                await member.add_roles(*roles_to_add, reason="Completed member dossier")
             if roles_to_remove:
-                await member.remove_roles(*roles_to_remove, reason="Updated gender intro")
+                await member.remove_roles(*roles_to_remove, reason="Updated gender role")
         except discord.Forbidden:
             print(
-                f"WARNING: Bot lacks permission to assign roles for {member.display_name}. "
-                f"Ensure the bot's role is above CLUB and Gender roles."
+                f"WARNING: Missing role hierarchy permissions for {member.display_name}. "
+                f"Ensure bot role sits above CLUB and Gender roles."
             )
         except Exception as e:
             print(f"Role assignment error: {e}")
@@ -648,22 +648,22 @@ class IntroModal(discord.ui.Modal, title="AMBANIMESQD Member Intro / Formulir"):
         if ktp_channel:
             await ktp_channel.send(
                 content=(
-                    f"🪪 **AMBANIMESQD MEMBER PASS** — Welcome aboard {member.mention}!\n"
+                    f"🪪 **AMBANIMESQD MEMBER PASS** — Welcome to the circle, {member.mention}.\n"
                     f"*(Kartu Identitas resmi telah diterbitkan)*"
                 ),
                 file=file
             )
             await interaction.followup.send(
-                f"✅ Intro saved! Roles {role_text} activated, your Member Pass was sent to {ktp_channel.mention}, "
-                f"and your profile is live on the web portal.\n"
-                f"*(Intro berhasil disimpan! Kartu identitasmu sudah terbit dan tayang di website resmi.)*",
+                f"Your dossier is registered. Roles {role_text} are now active, your Member Pass has been posted in {ktp_channel.mention}, "
+                f"and your profile is live in our web registry.\n"
+                f"*(Data dirimu tercatat. Kartu identitas resmi telah terbit dan tayang di direktori web.)*",
                 view=MemberDirectoryView(),
                 ephemeral=True
             )
         else:
             await interaction.followup.send(
-                "✅ Your Member Pass has been issued and published to the web directory!\n"
-                "*(ID Card berhasil dibuat dan profilmu sudah tayang di portal web resmi!)*",
+                "Your Member Pass has been issued and published to our web registry.\n"
+                "*(Kartu identitas resmi telah diterbitkan dan tayang di portal web.)*",
                 file=file,
                 view=MemberDirectoryView(),
                 ephemeral=True
@@ -676,7 +676,7 @@ class IntroButtonView(discord.ui.View):
         super().__init__(timeout=None)
 
     @discord.ui.button(
-        label="Fill Intro & Create ID Card / Isi Intro",
+        label="Complete Dossier • Isi Intro",
         emoji="🪪",
         style=discord.ButtonStyle.success,
         custom_id="ambanimesqd_intro_button"
@@ -725,13 +725,12 @@ bot = AmbanimesqdBot()
 @commands.has_permissions(administrator=True)
 async def setup_intro(ctx: commands.Context):
     embed = discord.Embed(
-        title="🪪 AMBANIMESQD Member Registration / Pendaftaran Member",
+        title="🪪 AMBANIMESQD • Member Registry & Dossier",
         description=(
-            "Click the button below to complete your introduction form.\n"
-            "Upon submission, the bot will automatically:\n"
-            "• Assign your **♧ CLUB** & **Gender** roles\n"
-            "• Issue your official **AMBANIMESQD Member Pass** & publish it to our web directory\n\n"
-            "*Klik tombol di bawah untuk mengisi formulir intro dwibahasa & menerbitkan ID Card resmimu.*"
+            "Welcome to **AMBANIMESQD**. Complete your official member dossier below to claim your credentials:\n"
+            "• Instant assignment of your **♧ CLUB** & **Gender** roles\n"
+            "• Issuance of your personalized **AMBANIMESQD Member Pass** & listing in our web directory\n\n"
+            "*Lengkapi profil singkatmu melalui tombol di bawah untuk mengaktifkan akses penuh serta menerbitkan Kartu Identitas resmimu.*"
         ),
         color=0xD4AF37
     )
@@ -744,7 +743,7 @@ async def sync_web_command(ctx: commands.Context):
     if not ctx.guild:
         return
 
-    msg = await ctx.send("⏳ Syncing member avatars, display names, and roles to Supabase...")
+    msg = await ctx.send("⏳ Synchronizing member profiles, avatars, and rank badges with the web registry...")
     user_ids = await get_all_member_ids()
     updated = 0
 
@@ -758,22 +757,22 @@ async def sync_web_command(ctx: commands.Context):
         await sync_member_profile(member, get_member_web_roles(member))
         updated += 1
 
-    await msg.edit(content=f"✅ Sync complete! **{updated}/{len(user_ids)}** member profiles updated on the web portal.")
+    await msg.edit(content=f"✅ Registry synchronized. **{updated}/{len(user_ids)}** member profiles are now up to date.")
 
 
 @bot.tree.command(
     name="web",
-    description="Open official AMBANIMESQD web portal, member directory & Creator Vault / Buka website resmi"
+    description="Access the official AMBANIMESQD portal, member registry & Creator Vault / Buka portal resmi"
 )
 async def web_command(interaction: discord.Interaction):
     embed = discord.Embed(
         title="🌐 AMBANIMESQD OFFICIAL PORTAL",
         description=(
-            f"Explore the official digital headquarters of **AMBANIMESQD Community** at {WEB_URL}:\n\n"
-            "• **Member Directory:** Browse verified Member Passes & profiles.\n"
-            "• **Creator Vault:** Download color-grading presets (CC), 60FPS anime clips, SFX & fonts.\n"
-            "• **Editorial & Gallery:** Read editing guides, community rules & visual archives.\n\n"
-            "*Jelajahi direktori member resmi, gudang preset/aset editing, dan arsip editorial kami.*"
+            f"Step into the curated digital archive of **AMBANIMESQD** at {WEB_URL}:\n\n"
+            "• **Member Registry:** Browse verified Member Passes and active community ranks.\n"
+            "• **Creator Vault:** Access curated color-grading presets (CC), 60FPS anime clips, SFX, and typography.\n"
+            "• **Editorial & Archives:** Read editing monographs, community guidelines, and visual showcases.\n\n"
+            "*Jelajahi direktori member resmi, gudang aset editing, serta arsip editorial komunitas kami.*"
         ),
         color=0xD4AF37
     )
@@ -783,7 +782,7 @@ async def web_command(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="ktp",
-    description="View your or another member's official AMBANIMESQD ID Card / Lihat Kartu Identitas member"
+    description="Present your or another member's official AMBANIMESQD Member Pass / Lihat Kartu Identitas"
 )
 @app_commands.describe(member="Select a member (leave blank for your own) / Pilih member")
 async def ktp_command(interaction: discord.Interaction, member: discord.Member = None):
@@ -791,8 +790,8 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
     data = await get_member_data(target.id)
     if not data:
         await interaction.response.send_message(
-            f"❌ {target.mention} has not completed their intro yet. Please fill out the intro form first!\n"
-            f"*(Belum mengisi intro. Silakan isi lewat tombol di channel intro terlebih dahulu!)*",
+            f"{target.mention} has not registered a member dossier yet. Please complete the introduction form in the registry channel first.\n"
+            f"*(Belum terdaftar di arsip member. Silakan lengkapi formulir intro terlebih dahulu.)*",
             ephemeral=True
         )
         return
