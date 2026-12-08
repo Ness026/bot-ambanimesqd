@@ -39,8 +39,52 @@ RANK_TIERS = [
 ]
 ALL_TIER_NAMES = [title for _, title in RANK_TIERS]
 
-# Daftar nama tier lama agar otomatis dibersihkan saat member chat/level up
-LEGACY_ENGLISH_ROLES = {
+# Emoji berbeda di setiap tingkatan & jalur
+TIER_EMOJIS = {
+    "wibu": {
+        "Pemula": "🌱",
+        "Magang": "🌸",
+        "Senior": "💮",
+        "Ahli": "🏮",
+        "Suhu": "🔥",
+        "Sepuh": "🌟",
+        "Maha Guru": "👑",
+        "Legenda": "⚜️🌸",
+    },
+    "creator": {
+        "Pemula": "🎬",
+        "Magang": "🎞️",
+        "Senior": "✨",
+        "Ahli": "💎",
+        "Suhu": "🔥",
+        "Sepuh": "🌟",
+        "Maha Guru": "👑",
+        "Legenda": "⚜️🎬",
+    },
+    "gaming": {
+        "Pemula": "🎮",
+        "Magang": "⚔️",
+        "Senior": "🛡️",
+        "Ahli": "⚡",
+        "Suhu": "🔥",
+        "Sepuh": "🌟",
+        "Maha Guru": "👑",
+        "Legenda": "⚜️🎮",
+    },
+    "allrounder": {
+        "Pemula": "♠️",
+        "Magang": "♣️",
+        "Senior": "♦️",
+        "Ahli": "♥️",
+        "Suhu": "🔥",
+        "Sepuh": "🌟",
+        "Maha Guru": "👑",
+        "Legenda": "⚜️👑",
+    },
+}
+
+# Daftar nama role versi lama/percobaan agar otomatis dibersihkan saat member chat/level up
+LEGACY_ROLE_NAMES = {
     "🌸 ✦ Wibu Novice", "⛩️ ✦ Wibu Apprentice", "💮 ❖ Wibu Artisan",
     "🏮 ❖ Wibu Virtuoso", "🎐 ❖ Anime Trendsetter", "🌟 ❖ Otaku Icon", "⚜️🌸 Wibu Luminary",
     "🎬 ✦ Creator Novice", "🎞️ ✦ Creator Apprentice", "✨ ❖ Creator Artisan",
@@ -49,6 +93,20 @@ LEGACY_ENGLISH_ROLES = {
     "🔥 ❖ Arena Virtuoso", "⚡ ❖ Pro Contender", "🏆 ❖ Esports Icon", "⚜️🎮 Gamer Luminary",
     "♠️ ✦ All-Rounder Novice", "♣️ ✦ All-Rounder Apprentice", "♦️ ❖ All-Rounder Artisan",
     "♥️ ❖ All-Rounder Virtuoso", "💫 ❖ Viral All-Rounder", "⚜️👑 Grand Luminary",
+    "🌸 ✦ Perintis Anime", "⛩️ ✦ Penjelajah Anime", "💮 ❖ Empu Anime", "🏮 ❖ Maestro Anime",
+    "🔥 ❖ Suhu Anime", "🌟 ❖ Sesepuh Anime", "👑 ❖ Mahaguru Anime", "⚜️🌸 ♛ Legenda Anime",
+    "🎬 ✦ Perintis Kreator", "🎞️ ✦ Penjelajah Kreator", "✨ ❖ Empu Kreator", "💎 ❖ Maestro Kreator",
+    "🔥 ❖ Suhu Kreator", "🌟 ❖ Sesepuh Kreator", "👑 ❖ Mahaguru Kreator", "⚜️🎬 ♛ Legenda Kreator",
+    "🎮 ✦ Perintis Arena", "⚔️ ✦ Penjelajah Arena", "🛡️ ❖ Empu Arena", "⚡ ❖ Maestro Arena",
+    "🔥 ❖ Suhu Arena", "🌟 ❖ Sesepuh Arena", "👑 ❖ Mahaguru Arena", "⚜️🎮 ♛ Legenda Arena",
+    "♠️ ✦ Perintis All Role", "♣️ ✦ Penjelajah All Role", "♦️ ❖ Empu All Role", "♥️ ❖ Maestro All Role",
+    "🔥 ❖ Suhu All Role", "🌟 ❖ Sesepuh All Role", "👑 ❖ Mahaguru All Role", "⚜️👑 ♛ Legenda All Role",
+    "🌸 ✦ Warga Baru Anime", "⛩️ ✦ Penjelajah Isekai", "💮 ❖ Pengamat Lore", "🏮 ❖ Kolektor Waifu",
+    "🔥 ❖ Suhu Wibu", "🌟 ❖ Sesepuh Akihabara", "👑 ❖ Kaisar Otaku", "⚜️🌸 ♛ Dewa Anime",
+    "🎬 ✦ Peracik Klip", "🎞️ ✦ Penata Transisi", "✨ ❖ Pemuja Keyframe", "💎 ❖ Maestro Preset",
+    "🔥 ❖ Arsitek Visual", "🌟 ❖ Sesepuh Velocity", "👑 ❖ Mahaguru Render", "⚜️🎬 ♛ Legenda Editing",
+    "🎮 ✦ Pemula Arena", "⚔️ ✦ Pejuang Ranked", "🛡️ ❖ Ahli Strategi", "⚡ ❖ Eksekutor Mekanik",
+    "🔥 ❖ Suhu Mabar", "🌟 ❖ Sesepuh Mythic", "👑 ❖ Panglima Arena", "⚜️🎮 ♛ Dewa Mekanik",
 }
 
 KARTU_KEYWORDS = ["KING", "QUEEN", "JACK", "SPADE", "DIAMOND", "HEART", "CLUB"]
@@ -82,8 +140,9 @@ TRACK_META = {
 
 CORE_TRACKS = ("wibu", "creator", "gaming")
 
+# Mendeteksi gelar format bersih (| Emoji Jalur Tingkat) maupun format lama ([...] / 「...」 / • ...)
 RANK_TAG_PATTERN = re.compile(
-    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Lv\.\d+)[^\]]*\]|「[^」]*」)$",
+    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Lv\.\d+)[^\]]*\]|「[^」]*」|[•|]\s*[^\w\s]*\s*(?:[✦❖♛]\s*)?(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Warga Baru|Penjelajah|Pengamat|Kolektor|Suhu|Sesepuh|Kaisar|Dewa|Peracik|Penata|Pemuja|Maestro|Arsitek|Mahaguru|Legenda|Pemula|Pejuang|Ahli|Eksekutor|Panglima|Perintis|Empu)\s+[^\n|•]+)$",
     re.IGNORECASE,
 )
 
@@ -96,11 +155,13 @@ def get_rank_tier(level: int) -> tuple[int, str]:
 
 
 def get_indo_badge_parts(track: str, level: int) -> tuple[str, str]:
+    """Mengembalikan format gelar bersih tanpa kurung ('| 💮 Wibu Senior') & nama role."""
     _, tier = get_rank_tier(level)
     meta = TRACK_META[track]
-    role_name = f"{meta['emoji']} {meta['role_prefix']} {tier}"
-    nick_tag = f"「{role_name}」"
-    return nick_tag, role_name
+    tier_emoji = TIER_EMOJIS[track][tier]
+    role_name = f"{tier_emoji} {meta['role_prefix']} {tier}"
+    nick_title = f"| {role_name}"
+    return nick_title, role_name
 
 
 def xp_for_next_level(level: int) -> int:
@@ -119,17 +180,17 @@ def strip_existing_tag(display_name: str) -> str:
 
 
 def build_tagged_nickname(member: discord.Member, primary_track: str, primary_lvl: int) -> str:
-    nick_tag, _ = get_indo_badge_parts(primary_track, primary_lvl)
-    tag = f" {nick_tag}"
+    nick_title, _ = get_indo_badge_parts(primary_track, primary_lvl)
+    suffix = f" {nick_title}"
     base_name = strip_existing_tag(member.display_name)
-    max_base_len = 32 - len(tag)
+    max_base_len = 32 - len(suffix)
     trimmed_base = base_name[:max_base_len].strip() or member.name[:max_base_len]
-    return f"{trimmed_base}{tag}"
+    return f"{trimmed_base}{suffix}"
 
 
 def clean_role_for_web(name: str) -> str:
     cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
-    cleaned = cleaned.replace("•", "").strip(" -•|")
+    cleaned = cleaned.replace("•", "").replace("|", "").strip(" -•|")
     return cleaned if cleaned else name.strip()
 
 
@@ -166,9 +227,11 @@ async def sync_to_website_directory(member: discord.Member):
 
 
 def get_all_rank_role_names() -> set[str]:
-    names = set(LEGACY_ENGLISH_ROLES)
+    names = set(LEGACY_ROLE_NAMES)
     for track_key, meta in TRACK_META.items():
         for tier in ALL_TIER_NAMES:
+            dyn_emoji = TIER_EMOJIS[track_key][tier]
+            names.add(f"{dyn_emoji} {meta['role_prefix']} {tier}")
             names.add(f"{meta['emoji']} {meta['role_prefix']} {tier}")
             if track_key == "creator":
                 names.add(f"{meta['emoji']} Creator {tier}")
@@ -293,13 +356,13 @@ class LevelingCog(commands.Cog):
     def get_member_current_rank_track(self, member: discord.Member) -> str | None:
         for role in member.roles:
             rname = role.name
-            if "All Role" in rname or "All-Rounder" in rname or "Grand Luminary" in rname:
+            if "All Role" in rname or "All-Rounder" in rname:
                 return "allrounder"
-            if "Kreator" in rname or "Creator" in rname or "True Celebrity" in rname or "Edit Virtuoso" in rname:
+            if "Kreator" in rname or "Creator" in rname:
                 return "creator"
-            if "Gamer" in rname or "Gaming" in rname or "Arena" in rname or "Esports" in rname or "Contender" in rname:
+            if "Gamer" in rname or "Gaming" in rname or "Arena" in rname:
                 return "gaming"
-            if "Wibu" in rname or "Otaku" in rname or "Anime" in rname:
+            if "Wibu" in rname or "Anime" in rname:
                 return "wibu"
         return None
 
@@ -346,7 +409,7 @@ class LevelingCog(commands.Cog):
                 nick_updated = False
             else:
                 try:
-                    await member.edit(nick=new_nick, reason="Auto-update Indonesian Rank Badge")
+                    await member.edit(nick=new_nick, reason="Auto-update Rank Title")
                 except Exception:
                     nick_updated = False
 
@@ -371,7 +434,7 @@ class LevelingCog(commands.Cog):
                 if r.id != target_role.id and (
                     r.name in all_rank_names
                     or re.search(
-                        r"(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All\s+Role|Grand|Viral|True|Edit|Arena|Otaku|Esports|Pro)\s+(?:Novice|Apprentice|Artisan|Virtuoso|Creator|Celebrity|Luminary|Trendsetter|Icon|Contender|All-Rounder|Pemula|Magang|Senior|Ahli|Suhu|Sepuh|Maha\s+Guru|Legenda|Lv\.\s*\d+)",
+                        r"(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All\s+Role)\s+(?:Pemula|Magang|Senior|Ahli|Suhu|Sepuh|Maha\s+Guru|Legenda|Lv\.\s*\d+)",
                         r.name,
                         re.IGNORECASE,
                     )
@@ -381,7 +444,7 @@ class LevelingCog(commands.Cog):
                 if old_roles:
                     await member.remove_roles(*old_roles, reason="Clean up old rank roles")
                 if target_role not in member.roles:
-                    await member.add_roles(target_role, reason="Assign Indonesian rank role")
+                    await member.add_roles(target_role, reason="Assign rank role")
             except Exception:
                 pass
 
@@ -427,7 +490,7 @@ class LevelingCog(commands.Cog):
             )
 
         primary_track, primary_lvl = self.resolve_primary_track(stats, member, fallback_track=track)
-        expected_nick_tag, expected_role_name = get_indo_badge_parts(primary_track, primary_lvl)
+        expected_nick_title, expected_role_name = get_indo_badge_parts(primary_track, primary_lvl)
 
         all_rank_names = get_all_rank_role_names()
         current_rank_roles = [r for r in member.roles if r.name in all_rank_names]
@@ -437,7 +500,7 @@ class LevelingCog(commands.Cog):
         need_nick_sync = (
             not is_owner
             and stats["show_nick"] == 1
-            and not member.display_name.endswith(expected_nick_tag)
+            and not member.display_name.endswith(expected_nick_title)
         )
 
         nick_updated = True
@@ -451,13 +514,14 @@ class LevelingCog(commands.Cog):
             meta = TRACK_META[track]
             _, track_role_name = get_indo_badge_parts(track, current_lvl)
             _, new_tier_title = get_rank_tier(current_lvl)
+            tier_emoji = TIER_EMOJIS[track][new_tier_title]
             promoted_tier = new_tier_title != old_tier_title
             via_en = "hanging out in voice" if source_label == "voice" else "chatting actively"
             via_id = "aktif di voice" if source_label == "voice" else "aktif mengobrol"
 
             desc = (
-                f"{meta['emoji']} **LEVEL UP!** {member.mention} advanced to "
-                f"**{meta['label']} Lv. {current_lvl}** (`{track_role_name}`) via {via_en}!\n"
+                f"{tier_emoji} **LEVEL UP!** {member.mention} advanced to "
+                f"**{meta['label']} Lv. {current_lvl}** (**{track_role_name}**) via {via_en}!\n"
                 f"*(Naik level karena {via_id})*"
             )
             if promoted_tier:
@@ -552,9 +616,9 @@ class LevelingCog(commands.Cog):
 
     @app_commands.command(
         name="track",
-        description="Pilih lencana pangkat utama / Choose your primary rank badge"
+        description="Pilih gelar pangkat utama / Choose your primary rank title"
     )
-    @app_commands.describe(choice="Pilih mode lencana utama / Select primary badge mode")
+    @app_commands.describe(choice="Pilih mode gelar utama / Select primary title mode")
     @app_commands.choices(
         choice=[
             app_commands.Choice(name="🔄 Otomatis (Level Tertinggi / Auto)", value="auto"),
@@ -585,8 +649,8 @@ class LevelingCog(commands.Cog):
         mode_text = "Otomatis (Level Tertinggi)" if choice == "auto" else f"Dikunci ke **{meta['label']}**"
 
         msg = (
-            f"✅ Jalur utama diperbarui ({mode_text})! Lencana & role aktifmu sekarang: **{role_name}**.\n"
-            f"*(Primary track updated! Active badge & role: **{role_name}**)*"
+            f"✅ Jalur utama diperbarui ({mode_text})! Gelar & role aktifmu sekarang: **{role_name}**.\n"
+            f"*(Primary track updated! Active title & role: **{role_name}**)*"
         )
         if not nick_updated and stats["show_nick"] == 1:
             msg += f"\n👑 *Server Owner — salin nickname barumu:* `{new_nick}`"
@@ -595,7 +659,7 @@ class LevelingCog(commands.Cog):
 
     @app_commands.command(
         name="level",
-        description="Cek level & pangkat Wibu, Kreator, Gamer / Check levels and rank tiers"
+        description="Cek level & gelar Wibu, Kreator, Gamer / Check levels and rank titles"
     )
     @app_commands.describe(member="Pilih member (kosongkan untuk diri sendiri) / Select a member")
     async def check_level(self, interaction: discord.Interaction, member: discord.Member | None = None):
@@ -624,7 +688,7 @@ class LevelingCog(commands.Cog):
                 inline=False,
             )
 
-        embed.set_footer(text="AMBANIMESQD • Gunakan /track untuk memilih pangkat utama")
+        embed.set_footer(text="AMBANIMESQD • Gunakan /track untuk memilih gelar utama")
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(
@@ -673,7 +737,7 @@ class LevelingCog(commands.Cog):
 
     @app_commands.command(
         name="toggle-badge",
-        description="Tampilkan atau sembunyikan tag pangkat di nickname / Show or hide rank tag"
+        description="Tampilkan atau sembunyikan gelar pangkat di nickname / Show or hide rank title"
     )
     async def toggle_badge(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
@@ -690,19 +754,19 @@ class LevelingCog(commands.Cog):
             clean = strip_existing_tag(interaction.user.display_name)
             if is_owner:
                 return await interaction.followup.send(
-                    f"🔕 Tag pangkat dinonaktifkan. Server Owner — ubah nickname manual ke: `{clean}`",
+                    f"🔕 Gelar pangkat dinonaktifkan. Server Owner — ubah nickname manual ke: `{clean}`",
                     ephemeral=True,
                 )
             try:
-                await interaction.user.edit(nick=clean, reason="Member disabled rank tag")
+                await interaction.user.edit(nick=clean, reason="Member disabled rank title")
                 await sync_to_website_directory(interaction.user)
                 return await interaction.followup.send(
-                    "🔕 Tag pangkat disembunyikan dari nickname. *(Rank tag hidden.)*",
+                    "🔕 Gelar pangkat disembunyikan dari nickname. *(Rank title hidden.)*",
                     ephemeral=True
                 )
             except Exception:
                 return await interaction.followup.send(
-                    f"🔕 Tag pangkat dinonaktifkan. Silakan ubah nickname manual ke: `{clean}`",
+                    f"🔕 Gelar pangkat dinonaktifkan. Silakan ubah nickname manual ke: `{clean}`",
                     ephemeral=True,
                 )
 
@@ -712,12 +776,12 @@ class LevelingCog(commands.Cog):
         )
         if nick_updated:
             await interaction.followup.send(
-                "🔔 Tag pangkat diaktifkan kembali di nickname! *(Rank tag enabled!)*",
+                "🔔 Gelar pangkat diaktifkan kembali di nickname! *(Rank title enabled!)*",
                 ephemeral=True
             )
         else:
             await interaction.followup.send(
-                f"🔔 Tag pangkat aktif! Server Owner — salin nickname ini: `{new_nick}`",
+                f"🔔 Gelar pangkat aktif! Server Owner — salin nickname ini: `{new_nick}`",
                 ephemeral=True,
             )
 
