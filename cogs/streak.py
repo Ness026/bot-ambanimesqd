@@ -1,5 +1,4 @@
 import io
-import math
 import os
 import re
 import time
@@ -225,7 +224,7 @@ async def render_duo_streak_card(
     core_rgb = stage["core_rgb"]
 
     img = Image.new("RGBA", (W, H), (18, 14, 12, 255))
-    draw = ImageDraw.Draw(img, "RGBA")
+    base_draw = ImageDraw.Draw(img, "RGBA")
 
     # Background gradien mahoni mewah
     for y in range(H):
@@ -233,16 +232,31 @@ async def render_duo_streak_card(
         r = int(20 + ratio * 12)
         g = int(15 + ratio * 8)
         b = int(13 + ratio * 6)
-        draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
+        base_draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
 
-    # Efek cahaya radial lembut di belakang medali pusat
-    cx, cy = W // 2, 206
-    for radius in range(175, 10, -10):
-        alpha = int(28 * (1 - radius / 175))
-        draw.ellipse(
+    # Layer khusus radial glow transparan agar di-blend halus (tidak menimpa teks header)
+    cx, cy = W // 2, 212
+    glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow_layer, "RGBA")
+
+    for radius in range(122, 86, -3):
+        alpha = int(34 * (1 - (radius - 86) / 36))
+        glow_draw.ellipse(
             [cx - radius, cy - radius, cx + radius, cy + radius],
             fill=(*outer_rgb, alpha),
         )
+
+    for ax_c, is_lit in ((195, u1_lit), (885, u2_lit)):
+        halo_rgb = outer_rgb if is_lit else (165, 136, 76)
+        for r_glow in range(88, 68, -2):
+            a_glow = int(36 * (1 - (r_glow - 68) / 20))
+            glow_draw.ellipse(
+                [ax_c - r_glow, cy - r_glow, ax_c + r_glow, cy + r_glow],
+                fill=(*halo_rgb, a_glow),
+            )
+
+    img = Image.alpha_composite(img, glow_layer)
+    draw = ImageDraw.Draw(img, "RGBA")
 
     gold = (212, 175, 55, 255)
     gold_dim = (135, 106, 50, 195)
@@ -260,50 +274,42 @@ async def render_duo_streak_card(
 
     font_header = ImageFont.truetype("assets/Poppins-Bold.ttf", 15)
     font_sub_header = ImageFont.truetype("assets/Poppins-Regular.ttf", 12)
-    font_big = ImageFont.truetype("assets/Poppins-Bold.ttf", 52)
+    font_big = ImageFont.truetype("assets/Poppins-Bold.ttf", 50)
     font_tier = ImageFont.truetype("assets/Poppins-Bold.ttf", 17)
     font_name = ImageFont.truetype("assets/Poppins-Bold.ttf", 20)
     font_sub = ImageFont.truetype("assets/Poppins-Regular.ttf", 14)
     font_tiny = ImageFont.truetype("assets/Poppins-Bold.ttf", 11)
 
-    # Header atas
-    draw.text((W // 2, 48), "AMBANIMESQD  •  OFFICIAL DUO STREAK", font=font_header, fill=gold, anchor="mm")
-    draw.text((W // 2, 68), "BILINGUAL COMMUNITY BOND ARCHIVE", font=font_sub_header, fill=muted, anchor="mm")
-    draw.line([(290, 82), (790, 82)], fill=gold_dim, width=1)
+    # Header atas (bersih tanpa tertimpa glow)
+    draw.text((W // 2, 46), "AMBANIMESQD  •  OFFICIAL DUO STREAK", font=font_header, fill=gold, anchor="mm")
+    draw.text((W // 2, 66), "BILINGUAL COMMUNITY BOND ARCHIVE", font=font_sub_header, fill=muted, anchor="mm")
+    draw.line([(290, 80), (790, 80)], fill=gold_dim, width=1)
 
-    # Garis energi penghubung antar dua member (ganda: emas & aura api)
-    draw.line([(255, cy - 3), (785, cy - 3)], fill=(*outer_rgb, 155), width=3)
-    draw.line([(255, cy + 3), (785, cy + 3)], fill=gold_dim, width=1)
+    # Garis energi penghubung antar dua member
+    draw.line([(272, cy - 3), (808, cy - 3)], fill=(*outer_rgb, 155), width=3)
+    draw.line([(272, cy + 3), (808, cy + 3)], fill=gold_dim, width=1)
 
     # Medali Pusat
-    draw.ellipse([cx - 98, cy - 98, cx + 98, cy + 98], fill=(28, 22, 18, 255), outline=accent_rgba, width=3)
-    draw.ellipse([cx - 89, cy - 89, cx + 89, cy + 89], outline=gold, width=1)
+    draw.ellipse([cx - 92, cy - 92, cx + 92, cy + 92], fill=(28, 22, 18, 255), outline=accent_rgba, width=3)
+    draw.ellipse([cx - 83, cy - 83, cx + 83, cy + 83], outline=gold, width=1)
 
     # Ikon Api Vektor TikTok di bagian atas medali
-    draw_vector_flame(draw, cx, cy - 42, scale=0.92, outer_rgb=outer_rgb, mid_rgb=mid_rgb, core_rgb=core_rgb)
+    draw_vector_flame(draw, cx, cy - 39, scale=0.88, outer_rgb=outer_rgb, mid_rgb=mid_rgb, core_rgb=core_rgb)
 
     # Angka Streak & Label
     draw.text((cx, cy + 16), str(current_streak), font=font_big, fill=ivory, anchor="mm")
     day_label = "DAY STREAK" if current_streak == 1 else "DAYS STREAK"
-    draw.text((cx, cy + 56), day_label, font=font_tiny, fill=accent_rgba, anchor="mm")
+    draw.text((cx, cy + 54), day_label, font=font_tiny, fill=accent_rgba, anchor="mm")
 
     # Render Avatar Kiri & Kanan
     avatar_positions = [
         (195, cy, user1, u1_lit),
         (885, cy, user2, u2_lit),
     ]
-    av_size = 142
+    av_size = 138
     for ax_c, ay_c, usr, is_lit in avatar_positions:
         ax = ax_c - av_size // 2
         ay = ay_c - av_size // 2
-
-        # Halo cahaya di belakang avatar
-        for r_glow in range(95, 70, -5):
-            a_glow = int(32 * (1 - (r_glow - 70) / 25))
-            draw.ellipse(
-                [ax_c - r_glow, ay_c - r_glow, ax_c + r_glow, ay_c + r_glow],
-                fill=(*(outer_rgb if is_lit else (140, 120, 80)), a_glow),
-            )
 
         try:
             av_bytes = await usr.display_avatar.with_size(256).read()
@@ -318,7 +324,6 @@ async def render_duo_streak_card(
         draw.ellipse([ax - 4, ay - 4, ax + av_size + 4, ay + av_size + 4], outline=ring_col, width=3)
         draw.ellipse([ax - 10, ay - 10, ax + av_size + 10, ay + av_size + 10], outline=gold_dim, width=1)
 
-        # Nama bersih tanpa tag 「...」 sehingga tidak muncul kotak ▯▯▯
         clean_name = ellipsize_text(draw, clean_card_name(usr.display_name, usr.name), font_name, 240)
         draw.text((ax_c, ay + av_size + 26), clean_name, font=font_name, fill=ivory, anchor="mm")
         draw.text((ax_c, ay + av_size + 48), f"@{usr.name}", font=font_sub, fill=muted, anchor="mm")
@@ -340,8 +345,8 @@ async def render_duo_streak_card(
         draw.text((ax_c, p_y + p_h // 2), p_label, font=font_tiny, fill=p_text_col, anchor="mm")
 
     # Badge Tier di bawah medali
-    pill_w, pill_h = 320, 36
-    pill_y = 326
+    pill_w, pill_h = 310, 36
+    pill_y = 328
     draw.rounded_rectangle(
         [cx - pill_w // 2, pill_y, cx + pill_w // 2, pill_y + pill_h],
         radius=18,
@@ -369,7 +374,8 @@ async def render_duo_streak_card(
     # Footer statistik
     lit_both = u1_lit and u2_lit
     status_txt = "IGNITED TODAY (2/2)" if lit_both else "HALF LIT (1/2) — REPLY NOW" if (u1_lit or u2_lit) else "PENDING TODAY (0/2)"
-    stats_line = f"BEST RECORD: {longest_streak} DAYS   •   {status_txt}"
+    best_unit = "DAY" if longest_streak == 1 else "DAYS"
+    stats_line = f"BEST RECORD: {longest_streak} {best_unit}   •   {status_txt}"
     draw.text((cx, 444), stats_line, font=font_sub, fill=muted, anchor="mm")
 
     out = io.BytesIO()
@@ -855,7 +861,6 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 u1_lit = r["user1_last_date"] == today_date
                 u2_lit = r["user2_last_date"] == today_date
 
-                # Ingatkan hanya jika streak kemarin masih aktif ATAU hari ini sudah 1/2 menyala
                 if last_done != yesterday_date and not (u1_lit or u2_lit):
                     continue
 
@@ -897,7 +902,6 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                         except Exception:
                             pass
 
-                    # Kirim DM pengingat ke partner yang belum menyala hari ini
                     jump_url = target_ch.jump_url if target_ch else "https://ambanimesqd.dpdns.org/"
                     for member_obj, already_lit in ((m1, u1_lit), (m2, u2_lit)):
                         if already_lit:
