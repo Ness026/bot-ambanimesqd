@@ -17,13 +17,14 @@ DB_PATH = "database.db"
 
 LEVEL_CHANNEL_ID = int(os.getenv("LEVEL_CHANNEL_ID", "1579400506525089924").strip() or "1579400506525089924")
 
-XP_COOLDOWN = 40
+# Cooldown & interval diperpanjang agar kenaikan level lebih eksklusif
+XP_COOLDOWN = 60
 _user_cooldowns: dict[int, float] = {}
 
 _channel_track_cache: dict[int, str] = {}
 _stats_cache: dict[int, dict] = {}
 
-VOICE_XP_INTERVAL_MINUTES = 3
+VOICE_XP_INTERVAL_MINUTES = 5
 
 # 7 Exclusive International Rank Tiers (Low -> High)
 RANK_TIERS = [
@@ -134,7 +135,8 @@ def get_luxury_badge_parts(track: str, level: int) -> tuple[str, str]:
 
 
 def xp_for_next_level(level: int) -> int:
-    return level * 80
+    """Kurva XP kuadratik agar gelar tinggi (Viral Creator / True Celebrity) terasa bergengsi."""
+    return 120 + (level ** 2) * 40
 
 
 def make_progress_bar(current_xp: int, needed_xp: int, length: int = 10) -> str:
@@ -544,7 +546,7 @@ class LevelingCog(commands.Cog):
                 track = self.detect_channel_track(vc)
                 for member in active_listeners:
                     try:
-                        xp_gain = random.randint(15, 25)
+                        xp_gain = random.randint(8, 13)
                         await self.grant_xp_to_member(
                             member,
                             track=track,
@@ -573,7 +575,7 @@ class LevelingCog(commands.Cog):
         _user_cooldowns[message.author.id] = now
 
         track = self.detect_channel_track(message.channel)
-        xp_gain = random.randint(15, 25)
+        xp_gain = random.randint(8, 13)
         await self.grant_xp_to_member(
             message.author,
             track=track,
