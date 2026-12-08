@@ -20,24 +20,23 @@ from utils.database import (
     sync_member_profile,
 )
 
-# 1. Muat konfigurasi dari file .env
+# 1. Load configuration from .env
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 INTRO_CHANNEL_ID = int(os.getenv("INTRO_CHANNEL_ID", "0").strip() or "0")
 KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "0").strip() or "0")
 LEVEL_CHANNEL_ID = int(os.getenv("LEVEL_CHANNEL_ID", "1579400506525089924").strip() or "1579400506525089924")
-MUSIC_PLAYLIST_CHANNEL_ID = int(os.getenv("MUSIC_PLAYLIST_CHANNEL_ID", "1574412189379338402").strip() or "1574412189379338402")
 MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "0").strip() or "0")
 MALE_ROLE_ID = int(os.getenv("MALE_ROLE_ID", "0").strip() or "0")
 FEMALE_ROLE_ID = int(os.getenv("FEMALE_ROLE_ID", "0").strip() or "0")
 LEVEL_DB_PATH = "database.db"
 
-# Tautan resmi portal website AMBANIMESQD
+# Official AMBANIMESQD Web Portal URLs
 WEB_URL = "https://ambanimesqd.dpdns.org/"
 MEMBER_WEB_URL = "https://ambanimesqd.dpdns.org/member.html"
 VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/vault.html"
 
-# Kata kunci pencocokan role server AMBANIMESQD
+# Server Role Keywords
 KARTU_KEYWORDS = ["KING", "QUEEN", "JACK", "SPADE", "DIAMOND", "HEART", "CLUB"]
 ANIME_KEYWORDS = [
     "ANIME ENJOYER", "ACTION", "ADVENTURE", "COMEDY", "DRAMA",
@@ -45,25 +44,24 @@ ANIME_KEYWORDS = [
     "SUPRANATURAL", "SUPERNATURAL", "MISTERY", "MYSTERY"
 ]
 
-# Hapus tag pangkat lama [...] maupun tag mewah 「...」 saat cetak KTP / sinkron web
+# Strip old rank tags [...] or luxury tags 「...」 before rendering ID card / syncing web
 RANK_TAG_PATTERN = re.compile(
     r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|Lv\.\d+)[^\]]*\]|「[^」]*」)$",
     re.IGNORECASE,
 )
 
 
-# Tombol Tautan Website Resmi AMBANIMESQD
 class WebLinkView(discord.ui.View):
     def __init__(self):
         super().__init__()
         self.add_item(discord.ui.Button(
-            label="Buka Website",
+            label="Official Website",
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=WEB_URL
         ))
         self.add_item(discord.ui.Button(
-            label="Direktori Member",
+            label="Member Directory",
             emoji="🪪",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
@@ -80,191 +78,14 @@ class MemberDirectoryView(discord.ui.View):
     def __init__(self):
         super().__init__()
         self.add_item(discord.ui.Button(
-            label="Lihat Kartu di Direktori Web",
+            label="View in Web Directory / Lihat di Web",
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
         ))
 
 
-# Menu Dropdown Interaktif untuk /help (Ramah Member Baru Discord & Ringan)
-class HelpCategorySelect(discord.ui.Select):
-    def __init__(self, intro_mention: str, ktp_mention: str, level_mention: str, playlist_mention: str):
-        self.intro_mention = intro_mention
-        self.ktp_mention = ktp_mention
-        self.level_mention = level_mention
-        self.playlist_mention = playlist_mention
-
-        options = [
-            discord.SelectOption(
-                label="1. Cara Munculkan Semua Channel (HP & PC)",
-                value="unlock_channels",
-                emoji="🔓",
-                description="Panduan tombol Show All Channels biar semua ruang obrolan terbuka",
-            ),
-            discord.SelectOption(
-                label="2. Cara Putar Lagu & Share Playlist",
-                value="music_voice",
-                emoji="🎵",
-                description="Pakai bot Jockie Music (m!play) & berbagi playlist favorit",
-            ),
-            discord.SelectOption(
-                label="3. Cara Bikin ID Card (KTP) & Web",
-                value="id_card",
-                emoji="🪪",
-                description="Langkah buat Kartu Identitas resmi & tampil di website",
-            ),
-            discord.SelectOption(
-                label="4. Jadi Wibu, Kreator & Gamer Sepuh",
-                value="rank_sepuh",
-                emoji="⚜️",
-                description="Cara naik level otomatis & pasang lencana mewah di samping nama",
-            ),
-            discord.SelectOption(
-                label="5. Daftar Singkat Perintah Bot",
-                value="commands",
-                emoji="📜",
-                description="Rangkuman perintah penting biar nggak bingung saat pakai Discord",
-            ),
-        ]
-        super().__init__(
-            placeholder="Ketuk di sini untuk pilih panduan yang mau dibaca...",
-            min_values=1,
-            max_values=1,
-            options=options,
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        choice = self.values[0]
-
-        if choice == "unlock_channels":
-            embed = discord.Embed(
-                title="🔓 Cara Memunculkan Semua Channel Server",
-                description=(
-                    "Baru pertama kali pakai Discord dan ruang obrolannya terlihat sedikit? "
-                    "Aktifkan pengaturan **Show All Channels** supaya semua ruang chat & voice langsung muncul:\n\n"
-                    "**📱 Kalau Pakai Discord di HP (Android / iPhone):**\n"
-                    "1. Ketuk nama server **AMBANIMESQD** di bagian paling atas daftar channel.\n"
-                    "2. Geser layar sedikit ke bawah sampai ketemu tulisan **Show All Channels**.\n"
-                    "3. Geser tombol di sebelahnya ke kanan sampai berwarna **biru**.\n\n"
-                    "**💻 Kalau Pakai Discord di PC / Laptop:**\n"
-                    "1. Klik nama server **AMBANIMESQD ^** di pojok kiri atas.\n"
-                    "2. Pada menu yang muncul, centang kotak **Show All Channels** sampai berwarna **biru (☑️)**.\n\n"
-                    "**✨ Langkah Tambahan (Biar Profil Makin Lengkap):**\n"
-                    "• Buka menu **Channels & Roles** di bagian atas server untuk memilih minat kamu (*Anime, Editing, Gaming*, dll.).\n"
-                    f"• Isi perkenalan singkat di {self.intro_mention} agar mendapat role resmi member & akses penuh."
-                ),
-                color=0xD4AF37,
-            )
-
-        elif choice == "music_voice":
-            embed = discord.Embed(
-                title="🎵 Cara Putar Lagu (Jockie Music) & Share Playlist",
-                description=(
-                    "Mau dengerin lagu bareng teman atau cari referensi playlist? Ikuti langkah mudah ini:\n\n"
-                    "**1️⃣ Masuk ke Ruang Suara (Voice Channel) Dulu**\n"
-                    "• Ketuk salah satu ruang voice seperti **🎵｜Music**, **🍿｜Nobar**, atau masuk ke **➕｜Create Voice** untuk membuat ruang voice sendiri.\n\n"
-                    "**2️⃣ Putar Lagu Pakai Bot Jockie Music**\n"
-                    "• Buka ruang chat khusus musik (atau ikon chat di pojok ruang voice), lalu ketik:\n"
-                    "  • `m!play <judul lagu atau link>` → Memutar lagu / playlist\n"
-                    "  • `m!skip` → Ganti ke lagu berikutnya\n"
-                    "  • `m!pause` / `m!resume` → Jeda atau lanjutkan lagu\n"
-                    "  • `m!queue` → Lihat daftar antrean lagu\n"
-                    "  • `m!dc` → Mengeluarkan bot musik dari voice\n\n"
-                    f"**3️⃣ Cari & Bagikan Playlist di {self.playlist_mention}**\n"
-                    f"• **Bingung mau putar lagu apa?** Cek channel {self.playlist_mention} untuk melihat koleksi playlist milik member lain, lalu salin link-nya dan putar pakai `m!play <link playlist>`.\n"
-                    f"• **Punya playlist favorit di Spotify / YouTube?** Bagikan link playlist kamu ke {self.playlist_mention} biar member lain bisa ikut dengerin! "
-                    "⚠️ **Pastikan pengaturan playlist kamu Public (tidak di-Private)** supaya bisa dibuka dan diputar bersama."
-                ),
-                color=0x5865F2,
-            )
-
-        elif choice == "id_card":
-            embed = discord.Embed(
-                title="🪪 Cara Membuat ID Card (KTP AMBANIMESQD)",
-                description=(
-                    "Setiap member resmi punya Kartu Identitas digital yang tercetak otomatis dan tampil di website komunitas:\n\n"
-                    f"1. Masuk ke channel {self.intro_mention}.\n"
-                    "2. Ketuk tombol hijau bertuliskan **Isi Intro & Buat ID Card**.\n"
-                    "3. Isi formulir singkat yang muncul di layar:\n"
-                    "   • **Asal / Domisili** *(contoh: Karawang / Jakarta)*\n"
-                    "   • **Gender** *(Pria / Wanita — otomatis memasang role gender)*\n"
-                    "   • **Umur / Zodiak** *(contoh: 20 • Gemini)*\n"
-                    "   • **Waifu / Husbu** *(contoh: Frieren / Gojo)*\n"
-                    "   • **Anime Favorit, Hobi & Biodata**\n"
-                    f"4. Tekan **Submit / Kirim**. Kartumu langsung terbit di {self.ktp_mention} dan tayang di **[Direktori Member Web]({MEMBER_WEB_URL})**!\n\n"
-                    "💡 *Tips:* Ketik **`/ktp`** kapan saja untuk melihat kartumu lagi."
-                ),
-                color=0xD4AF37,
-            )
-
-        elif choice == "rank_sepuh":
-            embed = discord.Embed(
-                title="⚜️ Panduan Menjadi Wibu, Kreator, & Gamer Sepuh",
-                description=(
-                    "Semakin sering kamu ngobrol di chat atau nongkrong di voice, levelmu akan naik otomatis dan memunculkan **lencana gelar di sebelah namamu**:\n\n"
-                    "**1️⃣ 3 Jalur Keaktifan**\n"
-                    "• **🌸 Wibu:** Ngobrol di channel anime, obrolan umum, atau voice nobar.\n"
-                    "• **🎬 Kreator:** Berbagi preset, mentahan, atau diskusi editing di kategori *Creator Studio*.\n"
-                    "• **🎮 Gamer:** Mabar & bahas *Honor of Kings (HoK)* atau *MLBB* di kategori *Gaming*.\n"
-                    "*(XP chat dihitung tiap 40 detik; XP voice masuk otomatis tiap 3 menit)*\n\n"
-                    "**2️⃣ Urutan Pangkat dari Awal Sampai Sepuh**\n"
-                    "• **Lv. 1 — Pemula** (`「🌸✦ Wibu Pemula」`)\n"
-                    "• **Lv. 5 — Magang** (`「⛩️✦ Wibu Magang」`)\n"
-                    "• **Lv. 10 — Senior** (`「💮❖ Wibu Senior」`) → 🎁 *Gratis promosi akun/karya di web!*\n"
-                    "• **Lv. 20 — Suhu** (`「🏮❖ Wibu Suhu」`)\n"
-                    "• **Lv. 35 — Sepuh** (`「⚜️🌸 Wibu Sepuh」`)\n\n"
-                    "**3️⃣ Cara Mengatur Lencana di Samping Nama**\n"
-                    "• Ketik **`/jalur`** untuk memilih lencana utama (*Wibu / Kreator / Gamer / All-Rounder*) supaya tidak berubah saat kamu mampir ke channel lain.\n"
-                    f"• Info kenaikan level dicatat rapi di {self.level_mention}."
-                ),
-                color=0xD4AF37,
-            )
-
-        else:
-            embed = discord.Embed(
-                title="📜 Daftar Singkat Perintah Penting",
-                description=(
-                    "Cukup ketik tanda garis miring **`/`** di kolom chat untuk memakai perintah bot utama:\n\n"
-                    "**🪪 Profil & Website**\n"
-                    "• **`/ktp`** — Lihat Kartu Identitas (KTP) milikmu atau member lain.\n"
-                    "• **`/web`** — Buka website resmi AMBANIMESQD & gudang bahan edit.\n\n"
-                    "**⚜️ Level & Gelar Pangkat**\n"
-                    "• **`/level`** — Cek progress XP Wibu, Kreator, dan Gamer milikmu.\n"
-                    "• **`/jalur`** — Kunci gelar utama di samping namamu.\n"
-                    "• **`/leaderboard`** — Lihat Top 10 member paling aktif di server.\n"
-                    "• **`/toggle-badge`** — Sembunyikan atau munculkan tag gelar di namamu.\n\n"
-                    "**🎵 Bot Musik (Jockie Music)**\n"
-                    "• **`m!play <judul / link>`** — Putar lagu atau playlist di voice channel.\n\n"
-                    "**📖 Bantuan**\n"
-                    "• **`/help`** — Buka menu panduan ini kapan saja."
-                ),
-                color=0xD4AF37,
-            )
-
-        embed.set_footer(text="AMBANIMESQD • Ketuk menu dropdown di bawah untuk pindah panduan")
-        await interaction.response.edit_message(embed=embed, view=self.view)
-
-
-class HelpView(discord.ui.View):
-    def __init__(self, intro_mention: str, ktp_mention: str, level_mention: str, playlist_mention: str):
-        super().__init__(timeout=180)
-        self.add_item(HelpCategorySelect(intro_mention, ktp_mention, level_mention, playlist_mention))
-        self.add_item(discord.ui.Button(
-            label="Website Resmi",
-            emoji="🌐",
-            style=discord.ButtonStyle.link,
-            url=WEB_URL
-        ))
-        self.add_item(discord.ui.Button(
-            label="Creator Vault",
-            emoji="📁",
-            style=discord.ButtonStyle.link,
-            url=VAULT_WEB_URL
-        ))
-
-
-# 2. Deteksi otomatis berbagai variasi penulisan gender
+# 2. Automatic Gender Detection (English & Indonesian variations)
 def detect_gender(text: str):
     clean = text.strip().lower()
     words = set(re.findall(r"[a-z]+", clean))
@@ -296,7 +117,7 @@ def detect_gender(text: str):
     return None
 
 
-# 3. Pisahkan baris Anime & Hobi dari Biodata Intro secara otomatis
+# 3. Separate Anime & Hobbies from Bio automatically
 def parse_intro_fields(biodata: str):
     anime_hobby_lines = []
     bio_lines = []
@@ -306,7 +127,7 @@ def parse_intro_fields(biodata: str):
         re.IGNORECASE
     )
     bio_prefix_pattern = re.compile(
-        r"^[\-\•\*\s]*(?:bio|biodata(?:\s*intro)?)\s*[:\-]\s*",
+        r"^[\-\•\*\s]*(?:bio|biodata(?:\s*intro)?|biography)\s*[:\-]\s*",
         re.IGNORECASE
     )
 
@@ -326,7 +147,6 @@ def parse_intro_fields(biodata: str):
     return anime_hobby_lines, bio_lines
 
 
-# 4. Bersihkan emoji dari nama role & hapus tag pangkat/level sebelum cetak KTP
 def clean_role_name(name: str) -> str:
     cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
     cleaned = cleaned.replace("•", "").strip(" -•|")
@@ -341,7 +161,7 @@ def clean_display_name(name: str, fallback: str) -> str:
 
 
 def get_member_web_roles(member: discord.Member) -> list[str]:
-    """Ambil role kartu + role pangkat aktif untuk disimpan ke Supabase (Direktori Member Web)."""
+    """Collect card roles + active luxury rank role for Supabase Web Directory sync."""
     card_roles = [
         clean_role_name(r.name)
         for r in reversed(member.roles)
@@ -351,7 +171,7 @@ def get_member_web_roles(member: discord.Member) -> list[str]:
         clean_role_name(r.name)
         for r in reversed(member.roles)
         if re.search(
-            r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand)\s+(?:Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
+            r"(?:Wibu|Kreator|Creator|Gamer|Gaming|All-Rounder|Grand)\s+(?:Novice|Apprentice|Artisan|Virtuoso|Viral|True|Luminary|Pemula|Magang|Senior|Suhu|Sepuh|Lv\.\s*\d+)",
             r.name,
             re.IGNORECASE,
         )
@@ -364,7 +184,7 @@ def get_member_web_roles(member: discord.Member) -> list[str]:
 
 
 def get_member_activity_levels(user_id: int) -> tuple[int, int, int]:
-    """Ambil level Wibu, Kreator, dan Gamer member dari database.db."""
+    """Fetch Wibu, Creator, and Gamer levels from database.db."""
     try:
         with sqlite3.connect(LEVEL_DB_PATH) as conn:
             cur = conn.execute(
@@ -379,7 +199,7 @@ def get_member_activity_levels(user_id: int) -> tuple[int, int, int]:
     return 1, 1, 1
 
 
-# 5. Helper Tata Letak Teks Anti-Kepotong Berbasis Piksel
+# 4. Pixel-accurate Text Layout Helpers
 def wrap_text_by_pixel(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     lines = []
     for paragraph in text.splitlines():
@@ -431,7 +251,6 @@ def draw_single_line_fit(
     fill: tuple,
     anchor: str | None = None,
 ):
-    """Mengecilkan ukuran font otomatis agar teks 1 baris muat utuh tanpa terpotong."""
     chosen_font = ImageFont.truetype(font_path, min_size)
     for size in range(start_size, min_size - 1, -1):
         f = ImageFont.truetype(font_path, size)
@@ -457,7 +276,6 @@ def draw_fitted_multiline(
     line_spacing_ratio: float = 1.28,
     v_center: bool = False,
 ):
-    """Membungkus teks panjang berdasarkan piksel & menyesuaikan ukuran font agar tidak pernah keluar kotak."""
     chosen_font = None
     chosen_lines = []
     chosen_lh = int(min_size * line_spacing_ratio)
@@ -489,7 +307,6 @@ def draw_fitted_multiline(
         draw_y += chosen_lh
 
 
-# 6. Gambar kapsul (pill badge) role di ruang luas bawah judul kotak Baris 1
 def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=68):
     if not roles:
         return
@@ -562,11 +379,11 @@ def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=
         y += pill_h + gap_y
 
 
-# 7. Gambar 3 lencana Profesi & Level tepat mengisi 3 kapsul Baris 2
+# 5. Draw 3 Profession & Level Badges in English (WIBU, CREATOR, GAMER)
 def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: int, font):
     slots = [
         (896, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 235), (216, 168, 90, 255), (245, 214, 146, 255)),
-        (1016, f"KREATOR LV. {creator_lvl}", (56, 26, 36, 235), (235, 111, 146, 255), (250, 214, 224, 255)),
+        (1016, f"CREATOR LV. {creator_lvl}", (56, 26, 36, 235), (235, 111, 146, 255), (250, 214, 224, 255)),
         (1136, f"GAMER LV. {gaming_lvl}", (26, 32, 60, 235), (124, 138, 255, 255), (222, 228, 255, 255)),
     ]
 
@@ -588,7 +405,7 @@ def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: in
         draw.text((text_x, text_y), label, font=font, fill=text_c)
 
 
-# 8. Render gambar ID Card AMBANIMESQD (1280x720 HD JPEG Ringan & Tajam)
+# 6. Render AMBANIMESQD Member ID Card (1280x720 HD JPEG — English Edition)
 async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     member_number, asal, gender, umur_zodiak, waifu_husbu, biodata = data
     wibu_lvl, creator_lvl, gaming_lvl = get_member_activity_levels(member.id)
@@ -606,12 +423,12 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
 
     font_id = ImageFont.truetype("assets/Poppins-Regular.ttf", 17)
     font_val = ImageFont.truetype("assets/Poppins-Bold.ttf", 20)
-    font_level = ImageFont.truetype("assets/Poppins-Bold.ttf", 12)
+    font_level = ImageFont.truetype("assets/Poppins-Bold.ttf", 11)
 
     ivory = (244, 239, 230, 255)
     soft_gray = (195, 188, 178, 255)
 
-    # --- A. Foto Profil (Avatar) Bulat Presisi Penuh di Dalam Bingkai Cermin ---
+    # A. Circular Avatar inside Ornate Frame
     avatar_size = 162
     avatar_x, avatar_y = 147, 213
     avatar_bytes = await member.display_avatar.with_size(256).read()
@@ -628,23 +445,26 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
         width=2,
     )
 
-    # --- B. ID Discord di Kiri Atas ---
-    draw.text((344, 102), str(member.id), font=font_id, fill=soft_gray)
+    # B. Discord User ID (Top Left)
+    draw.text((385, 99), str(member.id), font=font_id, fill=soft_gray)
 
-    # --- C. Panel Kiri (Nama, Username, Asal, Member Sejak, Gender) ---
+    # C. Left Panel (Display Name, Username, Origin, Member Since, Gender)
     display_name = clean_display_name(member.display_name, member.name)
     draw_single_line_fit(draw, display_name, 228, 417, 280, "assets/Poppins-Bold.ttf", 26, 19, ivory, anchor="mm")
     draw_single_line_fit(draw, f"@{member.name}", 228, 445, 280, "assets/Poppins-Regular.ttf", 17, 13, soft_gray, anchor="mm")
 
     joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
+    gender_norm = detect_gender(gender)
+    gender_display = "Male" if gender_norm == "male" else "Female" if gender_norm == "female" else gender.strip()
+
     draw_single_line_fit(draw, asal.strip(), 90, 500, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
     draw.text((90, 553), joined_str, font=ImageFont.truetype("assets/Poppins-Bold.ttf", 19), fill=ivory)
-    draw_single_line_fit(draw, gender.strip(), 90, 608, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
+    draw_single_line_fit(draw, gender_display, 90, 608, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
 
-    # --- D. Pisahkan teks Anime & Hobi vs Biodata Intro ---
+    # D. Parse Anime & Hobbies vs Member Biography
     anime_hobby_lines, bio_lines = parse_intro_fields(biodata)
 
-    # --- E. Baris 1: Kotak Role Kartu (kiri) & Kotak Anime & Hobby (kanan) ---
+    # E. Row 1: Card Roles & Anime / Hobbies
     role_kartu = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in KARTU_KEYWORDS)]
     role_anime = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in ANIME_KEYWORDS)]
 
@@ -670,17 +490,17 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     else:
         draw_role_pills(draw, role_anime, start_x=848, start_y=232, max_x=1194, font_path="assets/Poppins-Bold.ttf", box_height=68)
 
-    # --- F. Baris 2: Kotak Profesi & Level (Wibu, Kreator, Gamer) ---
+    # F. Row 2: Profession & Level Badges
     draw_profession_levels(draw, wibu_lvl, creator_lvl, gaming_lvl, font_level)
 
-    # --- G. Baris 3: Kotak Biodata Intro (Rapi di antara garis judul & ukiran bawah) ---
-    bio_text = " ".join(bio_lines) if bio_lines else "Member resmi AMBANIMESQD."
+    # G. Row 3: Member Biography (English fallback)
+    bio_text = " ".join(bio_lines) if bio_lines else "Official member of AMBANIMESQD."
     bio_color = ivory if bio_lines else soft_gray
     draw_single_line_fit(
         draw,
         bio_text,
         x=442,
-        y=454,
+        y=458,
         max_width=750,
         font_path="assets/Poppins-Regular.ttf",
         start_size=16,
@@ -688,7 +508,7 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
         fill=bio_color,
     )
 
-    # --- H. Baris 4: 3 Kotak Bawah (Sejajar rata kiri dengan judul masing-masing) ---
+    # H. Row 4: Bottom 3 Boxes (Age/Zodiac, Waifu/Husbu, Member No.)
     draw_fitted_multiline(
         draw,
         umur_zodiak.strip(),
@@ -721,7 +541,6 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     )
     draw.text((983, 580), f"Member #{member_number:03d}", font=font_val, fill=ivory)
 
-    # Simpan sebagai JPEG HD teroptimasi (~120-160 KB: jernih & super ringan)
     final_rgb = base.convert("RGB")
     output = io.BytesIO()
     final_rgb.save(output, format="JPEG", quality=86, optimize=True, progressive=True)
@@ -729,19 +548,35 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     return output
 
 
-# 9. Formulir Pop-up (Modal) Intro
-class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
-    asal = discord.ui.TextInput(label="Asal / Domisili", placeholder="Contoh: Jawa Tengah / Jakarta", max_length=25)
-    gender = discord.ui.TextInput(label="Gender", placeholder="Contoh: Pria / Wanita / Cowok / Cewek", max_length=20)
-    umur_zodiak = discord.ui.TextInput(label="Umur / Zodiak", placeholder="Contoh: 20 • Scorpio", max_length=20)
-    waifu_husbu = discord.ui.TextInput(label="Waifu / Husbu", placeholder="Contoh: Frieren / Gojo", max_length=20)
+# 7. Bilingual Introduction Modal (English & Indonesian)
+class IntroModal(discord.ui.Modal, title="AMBANIMESQD Member Intro / Formulir"):
+    asal = discord.ui.TextInput(
+        label="Origin / Asal Domisili",
+        placeholder="e.g. Jakarta, Indonesia / Tokyo, Japan",
+        max_length=25
+    )
+    gender = discord.ui.TextInput(
+        label="Gender / Jenis Kelamin",
+        placeholder="Male / Female (Pria / Wanita)",
+        max_length=20
+    )
+    umur_zodiak = discord.ui.TextInput(
+        label="Age & Zodiac / Umur & Zodiak",
+        placeholder="e.g. 20 • Scorpio",
+        max_length=20
+    )
+    waifu_husbu = discord.ui.TextInput(
+        label="Waifu / Husbu",
+        placeholder="e.g. Frieren / Gojo Satoru",
+        max_length=20
+    )
     biodata = discord.ui.TextInput(
-        label="Anime Favorit, Hobi & Biodata",
+        label="Favorite Anime, Hobbies & Bio / Biodata",
         style=discord.TextStyle.paragraph,
         placeholder=(
-            "Anime Favorit: Attack on Titan\n"
-            "Hobi: Gaming, Editing Anime\n"
-            "Bio: Salam kenal semuanya!"
+            "Favorite Anime: Attack on Titan\n"
+            "Hobbies: Anime Editing, Gaming\n"
+            "Bio: Nice to meet everyone! / Salam kenal!"
         ),
         max_length=220
     )
@@ -779,16 +614,16 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
 
         try:
             if roles_to_add:
-                await member.add_roles(*roles_to_add, reason="Selesai mengisi intro")
+                await member.add_roles(*roles_to_add, reason="Completed member intro")
             if roles_to_remove:
-                await member.remove_roles(*roles_to_remove, reason="Update gender intro")
+                await member.remove_roles(*roles_to_remove, reason="Updated gender intro")
         except discord.Forbidden:
             print(
-                f"PERINGATAN: Bot gagal mengatur role untuk {member.display_name}. "
-                f"Pastikan posisi role bot berada di atas role CLUB dan role Gender."
+                f"WARNING: Bot lacks permission to assign roles for {member.display_name}. "
+                f"Ensure the bot's role is above CLUB and Gender roles."
             )
         except Exception as e:
-            print(f"Error saat mengatur role: {e}")
+            print(f"Role assignment error: {e}")
 
         try:
             member = await interaction.guild.fetch_member(member.id)
@@ -805,38 +640,43 @@ class IntroModal(discord.ui.Modal, title="Formulir Intro AMBANIMESQD"):
         data = (member_number, self.asal.value, self.gender.value,
                 self.umur_zodiak.value, self.waifu_husbu.value, self.biodata.value)
         card_buffer = await generate_id_card(member, data)
-        file = discord.File(fp=card_buffer, filename=f"ktp_{member.id}.jpg")
+        file = discord.File(fp=card_buffer, filename=f"member_pass_{member.id}.jpg")
 
         role_text = ", ".join(f"**{r}**" for r in role_info) if role_info else "member"
 
         ktp_channel = interaction.guild.get_channel(KTP_CHANNEL_ID)
         if ktp_channel:
             await ktp_channel.send(
-                content=f"🪪 **KARTU IDENTITAS AMBANIMESQD** — Selamat bergabung {member.mention}!",
+                content=(
+                    f"🪪 **AMBANIMESQD MEMBER PASS** — Welcome aboard {member.mention}!\n"
+                    f"*(Kartu Identitas resmi telah diterbitkan)*"
+                ),
                 file=file
             )
             await interaction.followup.send(
-                f"Intro berhasil disimpan! Role {role_text} sudah aktif, ID Card dikirim ke {ktp_channel.mention}, "
-                f"dan profilmu sudah tayang di portal web resmi.",
+                f"✅ Intro saved! Roles {role_text} activated, your Member Pass was sent to {ktp_channel.mention}, "
+                f"and your profile is live on the web portal.\n"
+                f"*(Intro berhasil disimpan! Kartu identitasmu sudah terbit dan tayang di website resmi.)*",
                 view=MemberDirectoryView(),
                 ephemeral=True
             )
         else:
             await interaction.followup.send(
-                "ID Card berhasil dibuat dan profilmu sudah tayang di portal web resmi!",
+                "✅ Your Member Pass has been issued and published to the web directory!\n"
+                "*(ID Card berhasil dibuat dan profilmu sudah tayang di portal web resmi!)*",
                 file=file,
                 view=MemberDirectoryView(),
                 ephemeral=True
             )
 
 
-# 10. Tombol Permanen (tetap aktif meski bot restart)
+# 8. Persistent Bilingual Intro Button
 class IntroButtonView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
     @discord.ui.button(
-        label="Isi Intro & Buat ID Card",
+        label="Fill Intro & Create ID Card / Isi Intro",
         emoji="🪪",
         style=discord.ButtonStyle.success,
         custom_id="ambanimesqd_intro_button"
@@ -845,14 +685,14 @@ class IntroButtonView(discord.ui.View):
         await interaction.response.send_modal(IntroModal())
 
 
-# 11. Inisialisasi Bot (Supabase Pool + Cog Leveling Aktivitas)
+# 9. Bot Initialization (Supabase Pool + Leveling & Streak Cogs)
 class AmbanimesqdBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True
         intents.message_content = True
 
-        activity = discord.CustomActivity(name="•/help •/ktp •/level •/jalur •ambanimesqd.dpdns.org")
+        activity = discord.CustomActivity(name="•/ktp •/level •/track •/streak •ambanimesqd.dpdns.org")
 
         super().__init__(
             command_prefix="!",
@@ -863,10 +703,11 @@ class AmbanimesqdBot(commands.Bot):
 
     async def setup_hook(self):
         await init_db_pool()
-        print("Koneksi Supabase berhasil diinisialisasi!")
+        print("Supabase connection pool initialized!")
         self.add_view(IntroButtonView())
         await self.load_extension("cogs.leveling")
-        print("Cog cogs.leveling berhasil dimuat!")
+        await self.load_extension("cogs.streak")
+        print("Cogs (leveling & streak) loaded successfully!")
         await self.tree.sync()
 
     async def close(self):
@@ -874,7 +715,7 @@ class AmbanimesqdBot(commands.Bot):
         await super().close()
 
     async def on_ready(self):
-        print(f"Bot berhasil online sebagai {self.user}!")
+        print(f"Bot is online as {self.user}!")
 
 
 bot = AmbanimesqdBot()
@@ -884,12 +725,13 @@ bot = AmbanimesqdBot()
 @commands.has_permissions(administrator=True)
 async def setup_intro(ctx: commands.Context):
     embed = discord.Embed(
-        title="🪪 Pendaftaran Member AMBANIMESQD",
+        title="🪪 AMBANIMESQD Member Registration / Pendaftaran Member",
         description=(
-            "Klik tombol di bawah ini untuk mengisi formulir intro.\n"
-            "Setelah selesai, bot akan otomatis:\n"
-            "• Memberikan role **♧ CLUB** & role **Gender**\n"
-            "• Mencetak **Kartu Identitas AMBANIMESQD** & menayangkannya di website"
+            "Click the button below to complete your introduction form.\n"
+            "Upon submission, the bot will automatically:\n"
+            "• Assign your **♧ CLUB** & **Gender** roles\n"
+            "• Issue your official **AMBANIMESQD Member Pass** & publish it to our web directory\n\n"
+            "*Klik tombol di bawah untuk mengisi formulir intro dwibahasa & menerbitkan ID Card resmimu.*"
         ),
         color=0xD4AF37
     )
@@ -902,7 +744,7 @@ async def sync_web_command(ctx: commands.Context):
     if not ctx.guild:
         return
 
-    msg = await ctx.send("⏳ Sedang menyinkronkan avatar, nama, dan role member ke Supabase...")
+    msg = await ctx.send("⏳ Syncing member avatars, display names, and roles to Supabase...")
     user_ids = await get_all_member_ids()
     updated = 0
 
@@ -916,49 +758,22 @@ async def sync_web_command(ctx: commands.Context):
         await sync_member_profile(member, get_member_web_roles(member))
         updated += 1
 
-    await msg.edit(content=f"✅ Sinkronisasi selesai! **{updated}/{len(user_ids)}** profil member siap tampil di web.")
+    await msg.edit(content=f"✅ Sync complete! **{updated}/{len(user_ids)}** member profiles updated on the web portal.")
 
 
-@bot.tree.command(name="help", description="Panduan lengkap untuk member baru (Buka Channel, Musik, ID Card, & Pangkat)")
-async def help_command(interaction: discord.Interaction):
-    intro_ch = interaction.guild.get_channel(INTRO_CHANNEL_ID) if interaction.guild else None
-    ktp_ch = interaction.guild.get_channel(KTP_CHANNEL_ID) if interaction.guild else None
-    level_ch = interaction.guild.get_channel(LEVEL_CHANNEL_ID) if interaction.guild else None
-    playlist_ch = interaction.guild.get_channel(MUSIC_PLAYLIST_CHANNEL_ID) if interaction.guild else None
-
-    intro_mention = intro_ch.mention if intro_ch else "#intro"
-    ktp_mention = ktp_ch.mention if ktp_ch else "#id-card"
-    level_mention = level_ch.mention if level_ch else "#level"
-    playlist_mention = playlist_ch.mention if playlist_ch else f"<#{MUSIC_PLAYLIST_CHANNEL_ID}>"
-
-    embed = discord.Embed(
-        title="📖 Pusat Panduan Member — AMBANIMESQD",
-        description=(
-            "Selamat datang di **AMBANIMESQD**! Baru pertama kali pegang Discord? Tenang, "
-            "cukup ketuk kotak pilihan di bawah ini untuk membaca panduan singkat langkah demi langkah:\n\n"
-            "• 🔓 **1. Cara Munculkan Semua Channel (HP & PC)**\n"
-            "• 🎵 **2. Cara Putar Lagu (`m!play`) & Share Playlist**\n"
-            "• 🪪 **3. Cara Bikin ID Card (KTP) & Web**\n"
-            "• ⚜️ **4. Panduan Jadi Wibu, Kreator & Gamer Sepuh**\n"
-            "• 📜 **5. Daftar Singkat Perintah Bot**"
-        ),
-        color=0xD4AF37,
-    )
-    embed.set_footer(text="AMBANIMESQD • Est. 08-02-25 • Ketuk menu di bawah untuk mulai")
-
-    view = HelpView(intro_mention, ktp_mention, level_mention, playlist_mention)
-    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
-
-
-@bot.tree.command(name="web", description="Buka portal website resmi AMBANIMESQD, direktori KTP, dan gudang bahan edit")
+@bot.tree.command(
+    name="web",
+    description="Open official AMBANIMESQD web portal, member directory & Creator Vault / Buka website resmi"
+)
 async def web_command(interaction: discord.Interaction):
     embed = discord.Embed(
         title="🌐 AMBANIMESQD OFFICIAL PORTAL",
         description=(
-            f"Jelajahi markas digital resmi **AMBANIMESQD Community** di {WEB_URL}:\n\n"
-            "• **Direktori Member:** Lihat profil & Kartu Identitas seluruh member resmi.\n"
-            "• **Creator Vault:** Unduh preset *colour grading* (CC), mentahan anime 60FPS, SFX, dan font.\n"
-            "• **Panduan & Galeri:** Baca tutorial editing TikTok, peraturan komunitas, dan arsip poster."
+            f"Explore the official digital headquarters of **AMBANIMESQD Community** at {WEB_URL}:\n\n"
+            "• **Member Directory:** Browse verified Member Passes & profiles.\n"
+            "• **Creator Vault:** Download color-grading presets (CC), 60FPS anime clips, SFX & fonts.\n"
+            "• **Editorial & Gallery:** Read editing guides, community rules & visual archives.\n\n"
+            "*Jelajahi direktori member resmi, gudang preset/aset editing, dan arsip editorial kami.*"
         ),
         color=0xD4AF37
     )
@@ -966,14 +781,18 @@ async def web_command(interaction: discord.Interaction):
     await interaction.response.send_message(embed=embed, view=WebLinkView())
 
 
-@bot.tree.command(name="ktp", description="Tampilkan Kartu Identitas AMBANIMESQD milikmu atau member lain")
-@app_commands.describe(member="Pilih member (kosongkan untuk melihat KTP sendiri)")
+@bot.tree.command(
+    name="ktp",
+    description="View your or another member's official AMBANIMESQD ID Card / Lihat Kartu Identitas member"
+)
+@app_commands.describe(member="Select a member (leave blank for your own) / Pilih member")
 async def ktp_command(interaction: discord.Interaction, member: discord.Member = None):
     target = member or interaction.user
     data = await get_member_data(target.id)
     if not data:
         await interaction.response.send_message(
-            f"{target.mention} belum mengisi intro. Silakan isi lewat tombol di channel intro dulu!",
+            f"❌ {target.mention} has not completed their intro yet. Please fill out the intro form first!\n"
+            f"*(Belum mengisi intro. Silakan isi lewat tombol di channel intro terlebih dahulu!)*",
             ephemeral=True
         )
         return
@@ -981,9 +800,9 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
     await interaction.response.defer()
     await sync_member_profile(target, get_member_web_roles(target))
     card_buffer = await generate_id_card(target, data)
-    file = discord.File(fp=card_buffer, filename=f"ktp_{target.id}.jpg")
+    file = discord.File(fp=card_buffer, filename=f"member_pass_{target.id}.jpg")
     await interaction.followup.send(
-        content=f"🪪 **KARTU IDENTITAS AMBANIMESQD — {clean_display_name(target.display_name, target.name)}**",
+        content=f"🪪 **AMBANIMESQD MEMBER PASS — {clean_display_name(target.display_name, target.name)}**",
         file=file,
         view=MemberDirectoryView()
     )
@@ -991,6 +810,6 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
 
 if __name__ == "__main__":
     if not TOKEN or TOKEN == "TEMPEL_TOKEN_BARU_KAMU_DI_SINI":
-        print("ERROR: Token belum diisi di file .env!")
+        print("ERROR: DISCORD_TOKEN is missing in .env!")
     else:
         bot.run(TOKEN)
