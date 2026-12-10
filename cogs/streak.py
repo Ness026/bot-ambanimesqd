@@ -12,7 +12,11 @@ from discord.ext import commands, tasks
 from PIL import Image, ImageDraw, ImageFont
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-STREAK_CHANNEL_ID = int(os.getenv("STREAK_CHANNEL_ID", "0").strip() or "0")
+FALLBACK_STREAK_CHANNEL_ID = 1484499488688181248
+STREAK_CHANNEL_ID = int(
+    os.getenv("STREAK_CHANNEL_ID", str(FALLBACK_STREAK_CHANNEL_ID)).strip()
+    or str(FALLBACK_STREAK_CHANNEL_ID)
+)
 WIB = timezone(timedelta(hours=7))
 MAX_PARTNERS_PER_USER = 5
 
@@ -22,13 +26,13 @@ _recent_channel_chat: dict[tuple[int, int], float] = {}
 _half_lit_announced: set[tuple[int, int, str]] = set()
 # Cooldown tombol/perintah nudge per pasangan (2 jam)
 _nudge_cooldowns: dict[tuple[int, int], float] = {}
-# Channel pengingat yang diatur via /streak set-channel
+# Channel fallback pengingat yang diatur via /streak set-channel
 _custom_reminder_channels: dict[int, int] = {}
 
 MILESTONE_DAYS = {3, 10, 30, 50, 100, 150, 200, 365}
 
 RANK_TAG_PATTERN = re.compile(
-    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|Lv\.\d+)[^\]]*\]|「[^」]*」)$",
+    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Lv\.\d+)[^\]]*\]|「[^」]*」|\|\s*.*)$",
     re.IGNORECASE,
 )
 
@@ -583,22 +587,19 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         if self.pool:
             await self.pool.close()
 
-    def get_reminder_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        """Mencari channel obrolan utama server AMBANIMESQD untuk pengingat streak."""
-        custom_id = _custom_reminder_channels.get(guild.id) or STREAK_CHANNEL_ID
-        if custom_id:
-            ch = guild.get_channel(custom_id)
-            if isinstance(ch, discord.TextChannel):
+    def get_fallback_reminder_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
+        """Channel cadangan (1484499488688181248) HANYA jika DM member dikunci."""
+        channel_ids = [
+            _custom_reminder_channels.get(guild.id),
+            STREAK_CHANNEL_ID,
+            FALLBACK_STREAK_CHANNEL_ID,
+        ]
+        for cid in channel_ids:
+            if not cid:
+                continue
+            ch = guild.get_channel(cid) or self.bot.get_channel(cid)
+            if isinstance(ch, discord.TextChannel) and ch.guild.id == guild.id:
                 return ch
-
-        for ch in guild.text_channels:
-            lname = ch.name.lower()
-            if any(k in lname for k in ("lounge", "global-chat", "general", "chat", "obrolan")):
-                if ch.permissions_for(guild.me).send_messages:
-                    return ch
-
-        if guild.system_channel and guild.system_channel.permissions_for(guild.me).send_messages:
-            return guild.system_channel
         return None
 
     async def record_mutual_interaction(
@@ -834,7 +835,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
 
     @tasks.loop(minutes=20)
     async def daily_streak_reminder_loop(self):
-        """Pengingat malam (20:00 - 23:30 WIB) agar partner ngobrol bareng di server AMBANIMESQD sebelum reset."""
+        """Pengingat malam (20:00 - 23:30 WIB) khusus ke DM member; fallback ke channel 1484499488688181248 jika DM dikunci."""
         if not self.pool:
             return
 
@@ -879,30 +880,11 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                     if not m1 or not m2:
                         continue
 
-                    target_ch = self.get_reminder_channel(guild)
-                    pending_mentions = []
-                    if not u1_lit:
-                        pending_mentions.append(m1.mention)
-                    if not u2_lit:
-                        pending_mentions.append(m2.mention)
+                    fallback_ch = self.get_fallback_reminder_channel(guild)
+                    jump_url = fallback_ch.jump_url if fallback_ch else "https://ambanimesqd.dpdns.org/"
+                    dm_failed_members: list[discord.Member] = []
 
-                    if target_ch:
-                        embed = discord.Embed(
-                            title=f"⌛ STREAK EXPIRING TONIGHT • PENGINGAT STREAK ({stage['icon']} {cur}D)",
-                            description=(
-                                f"{m1.mention} × {m2.mention} — Your **{cur}-Day Duo Streak** (**{stage['title']}**) will reset at **00:00 WIB**!\n"
-                                f"Chat together or hop into voice in **AMBANIMESQD** now to keep your flame alive! 🔥\n\n"
-                                f"*(Streak **{cur} Hari** kalian akan padam pukul **00:00 WIB**! Ayo saling balas chat atau masuk voice bareng di server **AMBANIMESQD** sekarang!)*"
-                            ),
-                            color=stage["embed_color"],
-                        )
-                        embed.set_footer(text="AMBANIMESQD • Duo Streak Protection Reminder")
-                        try:
-                            await target_ch.send(content=" ".join(pending_mentions), embed=embed)
-                        except Exception:
-                            pass
-
-                    jump_url = target_ch.jump_url if target_ch else "https://ambanimesqd.dpdns.org/"
+                    # 1. Kirim pengingat langsung ke DM member yang belum spark hari ini
                     for member_obj, already_lit in ((m1, u1_lit), (m2, u2_lit)):
                         if already_lit:
                             continue
@@ -916,15 +898,34 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                             ),
                             color=stage["embed_color"],
                         )
+                        dm_embed.set_footer(text="AMBANIMESQD • Duo Streak Protection Reminder")
                         view = discord.ui.View()
                         view.add_item(discord.ui.Button(
-                            label="Open AMBANIMESQD Chat • Buka Server",
+                            label="Open AMBANIMESQD Server • Buka Server",
                             emoji="🔥",
                             style=discord.ButtonStyle.link,
                             url=jump_url,
                         ))
                         try:
                             await member_obj.send(embed=dm_embed, view=view)
+                        except (discord.Forbidden, discord.HTTPException):
+                            dm_failed_members.append(member_obj)
+
+                    # 2. Fallback HANYA jika DM member dikunci -> kirim ke channel 1484499488688181248
+                    if dm_failed_members and fallback_ch:
+                        mentions_str = " ".join(m.mention for m in dm_failed_members)
+                        fallback_embed = discord.Embed(
+                            title=f"⌛ STREAK EXPIRING TONIGHT • PENGINGAT STREAK ({stage['icon']} {cur}D)",
+                            description=(
+                                f"{m1.mention} × {m2.mention} — Your **{cur}-Day Duo Streak** (**{stage['title']}**) will reset at **00:00 WIB**!\n"
+                                f"Chat together or hop into voice in **AMBANIMESQD** now to keep your flame alive! 🔥\n\n"
+                                f"*(Streak **{cur} Hari** kalian akan padam pukul **00:00 WIB**! Ayo saling balas chat atau masuk voice bareng di server **AMBANIMESQD** sekarang!)*"
+                            ),
+                            color=stage["embed_color"],
+                        )
+                        fallback_embed.set_footer(text="AMBANIMESQD • Pengingat dikirim ke sini karena DM member dikunci")
+                        try:
+                            await fallback_ch.send(content=mentions_str, embed=fallback_embed)
                         except Exception:
                             pass
                     break
@@ -1264,17 +1265,17 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
 
     @app_commands.command(
         name="set-channel",
-        description="[Admin] Set channel for evening streak reminders / Atur channel pengingat streak"
+        description="[Admin] Set fallback channel when member DMs are closed / Atur channel cadangan pengingat streak"
     )
     @app_commands.default_permissions(administrator=True)
-    @app_commands.describe(channel="Select channel for streak reminders / Pilih channel pengingat")
+    @app_commands.describe(channel="Select fallback channel when DMs are locked / Pilih channel cadangan")
     async def set_streak_channel(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None):
         target_ch = channel or interaction.channel
         if interaction.guild:
             _custom_reminder_channels[interaction.guild.id] = target_ch.id
         await interaction.response.send_message(
-            f"✅ Evening Duo Streak reminders will now be posted in {target_ch.mention}.\n"
-            f"*(Pengingat malam Duo Streak akan dikirim ke {target_ch.mention}.)*",
+            f"✅ Streak reminders will be sent via **DM first**, and only fallback to {target_ch.mention} if a member's DM is locked.\n"
+            f"*(Pengingat streak dikirim ke **DM terlebih dahulu**, dan hanya dialihkan ke {target_ch.mention} jika DM member dikunci.)*",
             ephemeral=True,
         )
 
