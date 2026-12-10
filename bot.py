@@ -1,4 +1,5 @@
 import io
+import math
 import os
 import re
 import sqlite3
@@ -44,9 +45,9 @@ ANIME_KEYWORDS = [
     "SUPRANATURAL", "SUPERNATURAL", "MISTERY", "MYSTERY"
 ]
 
-# Strip old rank tags [...] or luxury tags 「...」 before rendering ID card / syncing web
+# Strip rank tags [...], luxury tags 「...」, or pipe rank suffixes like "| Kreator Magang"
 RANK_TAG_PATTERN = re.compile(
-    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|Lv\.\d+)[^\]]*\]|「[^」]*」)$",
+    r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Lv\.\d+)[^\]]*\]|「[^」]*」|\|\s*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Grand|Viral|True|Edit|Arena|Otaku|Esports|Pro).*)$",
     re.IGNORECASE,
 )
 
@@ -147,17 +148,28 @@ def parse_intro_fields(biodata: str):
     return anime_hobby_lines, bio_lines
 
 
+def sanitize_unicode_text(text: str) -> str:
+    """Mengonversi font hias Unicode (NFKC) menjadi huruf Latin bersih tanpa kotak rusak."""
+    nfkc = unicodedata.normalize("NFKC", text)
+    nfkd = unicodedata.normalize("NFKD", nfkc)
+    ascii_chars = "".join(ch for ch in nfkd if 32 <= ord(ch) <= 126)
+    return re.sub(r"\s+", " ", ascii_chars).strip()
+
+
 def clean_role_name(name: str) -> str:
-    cleaned = re.sub(r"[^\x20-\x7E]+", "", name)
+    cleaned = sanitize_unicode_text(name)
     cleaned = cleaned.replace("•", "").strip(" -•|")
     return cleaned if cleaned else name.strip()
 
 
 def clean_display_name(name: str, fallback: str) -> str:
-    without_tag = RANK_TAG_PATTERN.sub("", name)
-    normalized = unicodedata.normalize("NFKD", without_tag)
-    cleaned = "".join(ch for ch in normalized if 32 <= ord(ch) <= 126).strip()
-    return cleaned[:18] if cleaned else fallback[:18]
+    """Membersihkan tag pangkat & font Unicode hias agar nama member bersih dan rapi."""
+    without_tag = RANK_TAG_PATTERN.sub("", name).strip()
+    cleaned = sanitize_unicode_text(without_tag)
+    cleaned = cleaned.strip(" |•-_~*")
+    if len(cleaned) < 2:
+        cleaned = sanitize_unicode_text(fallback)
+    return cleaned[:28] if cleaned else fallback[:24]
 
 
 def get_member_web_roles(member: discord.Member) -> list[str]:
@@ -200,6 +212,13 @@ def get_member_activity_levels(user_id: int) -> tuple[int, int, int]:
 
 
 # 4. Pixel-accurate Text Layout Helpers
+def load_font(path: str, size: int) -> ImageFont.FreeTypeFont:
+    try:
+        return ImageFont.truetype(path, size)
+    except Exception:
+        return ImageFont.load_default()
+
+
 def wrap_text_by_pixel(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     lines = []
     for paragraph in text.splitlines():
@@ -251,9 +270,9 @@ def draw_single_line_fit(
     fill: tuple,
     anchor: str | None = None,
 ):
-    chosen_font = ImageFont.truetype(font_path, min_size)
+    chosen_font = load_font(font_path, min_size)
     for size in range(start_size, min_size - 1, -1):
-        f = ImageFont.truetype(font_path, size)
+        f = load_font(font_path, size)
         if draw.textlength(text, font=f) <= max_width:
             chosen_font = f
             break
@@ -281,9 +300,9 @@ def draw_fitted_multiline(
     chosen_lh = int(min_size * line_spacing_ratio)
 
     for size in range(start_size, min_size - 1, -1):
-        f = ImageFont.truetype(font_path, size)
+        f = load_font(font_path, size)
         lines = wrap_text_by_pixel(draw, text, f, max_width)
-        lh = max(int(size * line_spacing_ratio), size + 3)
+        lh = max(int(size * line_spacing_ratio), size + 4)
         if len(lines) <= max_lines and (len(lines) * lh) <= max_height:
             chosen_font = f
             chosen_lines = lines
@@ -291,8 +310,8 @@ def draw_fitted_multiline(
             break
 
     if chosen_font is None:
-        chosen_font = ImageFont.truetype(font_path, min_size)
-        chosen_lh = max(int(min_size * line_spacing_ratio), min_size + 3)
+        chosen_font = load_font(font_path, min_size)
+        chosen_lh = max(int(min_size * line_spacing_ratio), min_size + 4)
         allowed_lines = max(1, min(max_lines, max_height // chosen_lh))
         all_lines = wrap_text_by_pixel(draw, text, chosen_font, max_width)
         chosen_lines = all_lines[:allowed_lines]
@@ -307,16 +326,93 @@ def draw_fitted_multiline(
         draw_y += chosen_lh
 
 
-def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=68):
+# 5. Classic Victorian / Dark Academia Vector Ornaments
+def draw_victorian_corner(draw: ImageDraw.ImageDraw, x: int, y: int, dx: int, dy: int, gold: tuple, gold_dim: tuple):
+    """Ornamen sudut klasik bergaya Victorian Dark Academia."""
+    outer_len = 42
+    inner_len = 26
+    draw.line([(x, y), (x + dx * outer_len, y)], fill=gold, width=2)
+    draw.line([(x, y), (x, y + dy * outer_len)], fill=gold, width=2)
+    draw.line([(x + dx * 6, y + dy * 6), (x + dx * inner_len, y + dy * 6)], fill=gold_dim, width=1)
+    draw.line([(x + dx * 6, y + dy * 6), (x + dx * 6, y + dy * inner_len)], fill=gold_dim, width=1)
+
+    # Diamond finial
+    cx, cy = x + dx * 12, y + dy * 12
+    diamond = [(cx, cy - 5), (cx + 5, cy), (cx, cy + 5), (cx - 5, cy)]
+    draw.polygon(diamond, fill=gold)
+    draw.ellipse([x + dx * 42 - 2, y - 2, x + dx * 42 + 2, y + 2], fill=gold)
+    draw.ellipse([x - 2, y + dy * 42 - 2, x + 2, y + dy * 42 + 2], fill=gold)
+
+
+def draw_royal_crown(draw: ImageDraw.ImageDraw, x: int, y: int, gold: tuple, crimson: tuple):
+    """Menggambar mahkota klasik AMBANIMESQD di pojok kiri atas."""
+    base_pts = [(x + 6, y + 32), (x + 46, y + 32), (x + 50, y + 12), (x + 36, y + 22), (x + 26, y + 6), (x + 16, y + 22), (x + 2, y + 12)]
+    draw.polygon(base_pts, fill=(184, 142, 54, 240), outline=gold)
+    draw.rectangle([x + 6, y + 33, x + 46, y + 37], fill=gold)
+    for px, py in [(x + 2, y + 10), (x + 26, y + 4), (x + 50, y + 10)]:
+        draw.ellipse([px - 2, py - 2, px + 2, py + 2], fill=gold)
+    draw.ellipse([x + 23, y + 23, x + 29, y + 29], fill=crimson)
+
+
+def draw_scroll_divider(draw: ImageDraw.ImageDraw, x1: int, x2: int, y: int, gold: tuple, gold_dim: tuple):
+    """Garis pemisah horizontal dengan aksen permata tengah ala manuskrip klasik."""
+    mid = (x1 + x2) // 2
+    draw.line([(x1, y), (mid - 10, y)], fill=gold_dim, width=1)
+    draw.line([(mid + 10, y), (x2, y)], fill=gold_dim, width=1)
+    draw.polygon([(mid, y - 3), (mid + 5, y), (mid, y + 3), (mid - 5, y)], fill=gold)
+
+
+def draw_card_suits_vector(draw: ImageDraw.ImageDraw, start_x: int, cy: int, gold: tuple, crimson: tuple):
+    """Menggambar 4 simbol remi (Spade, Heart, Diamond, Club) secara vektor agar tidak pernah jadi kotak."""
+    # 1. Spade (Gold)
+    sx = start_x
+    draw.polygon([(sx, cy - 6), (sx + 5, cy), (sx, cy + 3), (sx - 5, cy)], fill=gold)
+    draw.polygon([(sx, cy + 1), (sx + 3, cy + 6), (sx - 3, cy + 6)], fill=gold)
+
+    # 2. Heart (Crimson)
+    hx = start_x + 16
+    draw.ellipse([hx - 5, cy - 5, hx, cy], fill=crimson)
+    draw.ellipse([hx, cy - 5, hx + 5, cy], fill=crimson)
+    draw.polygon([(hx - 5, cy - 2), (hx + 5, cy - 2), (hx, cy + 6)], fill=crimson)
+
+    # 3. Diamond (Gold)
+    dx = start_x + 32
+    draw.polygon([(dx, cy - 6), (dx + 5, cy), (dx, cy + 6), (dx - 5, cy)], fill=gold)
+
+    # 4. Club (Crimson)
+    cx = start_x + 48
+    draw.ellipse([cx - 2.5, cy - 6, cx + 2.5, cy - 1], fill=crimson)
+    draw.ellipse([cx - 5, cy - 2, cx, cy + 3], fill=crimson)
+    draw.ellipse([cx, cy - 2, cx + 5, cy + 3], fill=crimson)
+    draw.polygon([(cx, cy + 1), (cx + 2.5, cy + 6), (cx - 2.5, cy + 6)], fill=crimson)
+
+
+def draw_ambanime_crest(draw: ImageDraw.ImageDraw, cx: int, cy: int, gold: tuple, crimson: tuple):
+    """Emblem perisai merah-emas khas AMBANIMESQD di pojok kanan bawah."""
+    shield = [
+        (cx - 12, cy - 12),
+        (cx + 12, cy - 12),
+        (cx + 12, cy + 2),
+        (cx, cy + 13),
+        (cx - 12, cy + 2),
+    ]
+    draw.polygon(shield, fill=crimson, outline=gold)
+    draw.polygon([(cx, cy - 6), (cx + 5, cy), (cx, cy + 6), (cx - 5, cy)], fill=gold)
+
+
+# 6. Role Pills & Profession Level Badges
+def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=76):
     if not roles:
+        f_empty = load_font("assets/Poppins-Regular.ttf", 14)
+        draw.text((start_x, start_y + 24), "No card roles yet • Belum ada role kartu", font=f_empty, fill=(165, 156, 144, 255))
         return
 
     is_crowded = len(roles) >= 4
-    font = ImageFont.truetype(font_path, 12 if is_crowded else 14)
+    font = load_font(font_path, 12 if is_crowded else 13)
     pad_x = 12 if is_crowded else 14
-    pill_h = 24 if is_crowded else 28
+    pill_h = 25 if is_crowded else 28
     gap_x = 8
-    gap_y = 6
+    gap_y = 7
 
     rows = []
     current_row = []
@@ -357,39 +453,38 @@ def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=
         for role, label, bbox, pill_w in row:
             if role is not None:
                 rgb = role.color.to_rgb()
-                fill_color = rgb if rgb != (0, 0, 0) else (120, 28, 28)
+                fill_color = rgb if rgb != (0, 0, 0) else (130, 32, 32)
             else:
-                fill_color = (70, 56, 32)
+                fill_color = (76, 60, 34)
 
             draw.rounded_rectangle(
                 [x, y, x + pill_w, y + pill_h],
                 radius=pill_h // 2,
-                fill=(*fill_color, 225),
+                fill=(*fill_color, 230),
                 outline=(212, 175, 55, 255),
-                width=1
+                width=1,
             )
 
             cx = x + (pill_w / 2)
             cy = y + (pill_h / 2)
             text_x = round(cx - ((bbox[0] + bbox[2]) / 2))
             text_y = round(cy - ((bbox[1] + bbox[3]) / 2))
-
-            draw.text((text_x, text_y), label, font=font, fill=(248, 244, 236, 255))
+            draw.text((text_x, text_y), label, font=font, fill=(250, 246, 238, 255))
             x += pill_w + gap_x
         y += pill_h + gap_y
 
 
-# 5. Draw 3 Profession & Level Badges in English (WIBU, CREATOR, GAMER)
-def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: int, font):
+def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: int, font_path: str):
+    """3 Kapsul Profession & Level sejajar presisi di dalam kotak Profession & Level."""
     slots = [
-        (896, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 235), (216, 168, 90, 255), (245, 214, 146, 255)),
-        (1016, f"CREATOR LV. {creator_lvl}", (56, 26, 36, 235), (235, 111, 146, 255), (250, 214, 224, 255)),
-        (1136, f"GAMER LV. {gaming_lvl}", (26, 32, 60, 235), (124, 138, 255, 255), (222, 228, 255, 255)),
+        (824, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 240), (216, 168, 90, 255), (248, 222, 164, 255)),
+        (978, f"CREATOR LV. {creator_lvl}", (58, 26, 36, 240), (235, 111, 146, 255), (252, 218, 228, 255)),
+        (1132, f"GAMER LV. {gaming_lvl}", (26, 32, 62, 240), (124, 138, 255, 255), (226, 232, 255, 255)),
     ]
 
-    cy = 363
-    half_w = 54
-    half_h = 16
+    cy = 316
+    half_w = 70
+    half_h = 17
 
     for cx, label, fill_c, border_c, text_c in slots:
         draw.rounded_rectangle(
@@ -399,76 +494,156 @@ def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: in
             outline=border_c,
             width=1,
         )
-        bbox = draw.textbbox((0, 0), label, font=font)
+        chosen_font = load_font(font_path, 11)
+        for sz in (12, 11, 10):
+            f_try = load_font(font_path, sz)
+            if draw.textlength(label, font=f_try) <= (half_w * 2 - 16):
+                chosen_font = f_try
+                break
+        bbox = draw.textbbox((0, 0), label, font=chosen_font)
         text_x = round(cx - ((bbox[0] + bbox[2]) / 2))
         text_y = round(cy - ((bbox[1] + bbox[3]) / 2))
-        draw.text((text_x, text_y), label, font=font, fill=text_c)
+        draw.text((text_x, text_y), label, font=chosen_font, fill=text_c)
 
 
-# 6. Render AMBANIMESQD Member ID Card (1280x720 HD JPEG — English Edition)
+# 7. Render AMBANIMESQD Luxury Victorian Dark Academia ID Card (1280x720 HD — Bilingual)
 async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     member_number, asal, gender, umur_zodiak, waifu_husbu, biodata = data
     wibu_lvl, creator_lvl, gaming_lvl = get_member_activity_levels(member.id)
 
-    template_path = next(
-        (
-            os.path.join("assets", f)
-            for f in os.listdir("assets")
-            if f.lower() in ("template.jpeg", "template.jpg", "template.png")
-        ),
-        "assets/template.jpeg",
-    )
-    base = Image.open(template_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
+    W, H = 1280, 720
+    base = Image.new("RGBA", (W, H), (22, 17, 14, 255))
+    bg_draw = ImageDraw.Draw(base, "RGBA")
+
+    # Background gradien mahoni klasik
+    for y in range(H):
+        ratio = y / H
+        r = int(24 + ratio * 10)
+        g = int(18 + ratio * 7)
+        b = int(15 + ratio * 5)
+        bg_draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
+
+    # Nuansa siluet perpustakaan Victorian & cahaya lilin hangat yang halus di latar belakang
+    atmo = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    atmo_draw = ImageDraw.Draw(atmo, "RGBA")
+    for arch_x in (460, 680, 900, 1120):
+        atmo_draw.rounded_rectangle(
+            [arch_x - 75, 130, arch_x + 75, 650],
+            radius=75,
+            outline=(212, 175, 55, 14),
+            width=2,
+        )
+    for radius in range(190, 40, -10):
+        alpha = int(18 * (1 - (radius - 40) / 150))
+        atmo_draw.ellipse([226 - radius, 232 - radius, 226 + radius, 232 + radius], fill=(212, 175, 55, alpha))
+    base = Image.alpha_composite(base, atmo)
+
     draw = ImageDraw.Draw(base, "RGBA")
 
-    font_id = ImageFont.truetype("assets/Poppins-Regular.ttf", 17)
-    font_val = ImageFont.truetype("assets/Poppins-Bold.ttf", 20)
-    font_level = ImageFont.truetype("assets/Poppins-Bold.ttf", 11)
+    gold = (212, 175, 55, 255)
+    gold_bright = (232, 198, 108, 255)
+    gold_dim = (138, 108, 52, 210)
+    crimson = (168, 38, 46, 255)
+    ivory = (247, 242, 233, 255)
+    soft_gray = (188, 180, 168, 255)
+    panel_fill = (29, 23, 19, 238)
 
-    ivory = (244, 239, 230, 255)
-    soft_gray = (195, 188, 178, 255)
+    font_bold = "assets/Poppins-Bold.ttf"
+    font_reg = "assets/Poppins-Regular.ttf"
 
-    # A. Circular Avatar inside Ornate Frame
-    avatar_size = 162
-    avatar_x, avatar_y = 147, 213
+    # Bingkai ganda & 4 ornamen sudut Victorian
+    draw.rounded_rectangle([18, 18, W - 18, H - 18], radius=20, outline=gold, width=2)
+    draw.rounded_rectangle([28, 28, W - 28, H - 28], radius=14, outline=gold_dim, width=1)
+    draw_victorian_corner(draw, 34, 34, 1, 1, gold, gold_dim)
+    draw_victorian_corner(draw, W - 34, 34, -1, 1, gold, gold_dim)
+    draw_victorian_corner(draw, 34, H - 34, 1, -1, gold, gold_dim)
+    draw_victorian_corner(draw, W - 34, H - 34, -1, -1, gold, gold_dim)
+
+    # Header Utama (Mahkota + Judul Bilingual + Discord ID)
+    draw_royal_crown(draw, 54, 44, gold_bright, crimson)
+    draw.text((118, 45), "AMBANIMESQD MEMBER PASS", font=load_font(font_bold, 27), fill=gold_bright)
+    draw.text(
+        (118, 80),
+        f"KARTU IDENTITAS RESMI  •  DISCORD ID: {member.id}",
+        font=load_font(font_reg, 15),
+        fill=soft_gray,
+    )
+
+    # Pill Badge Kanan Atas
+    draw.rounded_rectangle([934, 48, 1224, 82], radius=17, fill=(40, 31, 24, 240), outline=gold_dim, width=1)
+    draw.text((1079, 65), "OFFICIAL DOSSIER • ARSIP RESMI", font=load_font(font_bold, 11), fill=gold_bright, anchor="mm")
+    draw_scroll_divider(draw, 56, 1224, 108, gold, gold_dim)
+
+    # =========================================================================
+    # PANEL KIRI: AVATAR, NAMA BERSIH & 3 METADATA BILINGUAL (x: 56..396)
+    # =========================================================================
+    draw.rounded_rectangle([56, 124, 396, 656], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    avatar_size = 152
+    av_cx, av_cy = 226, 226
+    av_x, av_y = av_cx - avatar_size // 2, av_cy - avatar_size // 2
     avatar_bytes = await member.display_avatar.with_size(256).read()
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA").resize(
         (avatar_size, avatar_size), Image.Resampling.LANCZOS
     )
-
     mask = Image.new("L", (avatar_size, avatar_size), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, avatar_size - 1, avatar_size - 1), fill=255)
-    base.paste(avatar, (avatar_x, avatar_y), mask)
-    draw.ellipse(
-        [avatar_x, avatar_y, avatar_x + avatar_size - 1, avatar_y + avatar_size - 1],
-        outline=(196, 158, 86, 255),
-        width=2,
-    )
+    base.paste(avatar, (av_x, av_y), mask)
 
-    # B. Discord User ID (Top Left)
-    draw.text((385, 99), str(member.id), font=font_id, fill=soft_gray)
+    # Lingkaran Victorian di sekitar avatar
+    draw.ellipse([av_x - 3, av_y - 3, av_x + avatar_size + 3, av_y + avatar_size + 3], outline=gold_bright, width=2)
+    draw.ellipse([av_x - 10, av_y - 10, av_x + avatar_size + 10, av_y + avatar_size + 10], outline=gold_dim, width=1)
+    for deg in range(0, 360, 45):
+        rad = math.radians(deg)
+        sx = av_cx + int(math.cos(rad) * (avatar_size // 2 + 10))
+        sy = av_cy + int(math.sin(rad) * (avatar_size // 2 + 10))
+        draw.ellipse([sx - 2, sy - 2, sx + 2, sy + 2], fill=gold)
 
-    # C. Left Panel (Display Name, Username, Origin, Member Since, Gender)
+    # Nama Member (Normalisasi NFKC + Pembersih Tag + Auto-Fit Anti-Terpotong)
     display_name = clean_display_name(member.display_name, member.name)
-    draw_single_line_fit(draw, display_name, 228, 417, 280, "assets/Poppins-Bold.ttf", 26, 19, ivory, anchor="mm")
-    draw_single_line_fit(draw, f"@{member.name}", 228, 445, 280, "assets/Poppins-Regular.ttf", 17, 13, soft_gray, anchor="mm")
+    draw_single_line_fit(draw, display_name, 226, 336, 304, font_bold, 24, 16, ivory, anchor="mm")
+    draw_single_line_fit(draw, f"@{member.name}", 226, 366, 304, font_reg, 15, 12, soft_gray, anchor="mm")
+    draw_scroll_divider(draw, 84, 368, 392, gold, gold_dim)
 
     joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
     gender_norm = detect_gender(gender)
-    gender_display = "Male" if gender_norm == "male" else "Female" if gender_norm == "female" else gender.strip()
+    gender_display = (
+        "Male • Pria" if gender_norm == "male"
+        else "Female • Wanita" if gender_norm == "female"
+        else sanitize_unicode_text(gender) or gender.strip()
+    )
 
-    draw_single_line_fit(draw, asal.strip(), 90, 500, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
-    draw.text((90, 553), joined_str, font=ImageFont.truetype("assets/Poppins-Bold.ttf", 19), fill=ivory)
-    draw_single_line_fit(draw, gender_display, 90, 608, 280, "assets/Poppins-Bold.ttf", 19, 14, ivory)
+    left_fields = [
+        ("ORIGIN / DOMISILI", sanitize_unicode_text(asal) or asal.strip(), 408),
+        ("MEMBER SINCE / BERGABUNG", joined_str, 486),
+        ("GENDER / JENIS KELAMIN", gender_display, 564),
+    ]
+    for idx_f, (lbl, val, fy) in enumerate(left_fields):
+        draw.text((82, fy), lbl, font=load_font(font_bold, 11), fill=gold)
+        draw_single_line_fit(draw, val, 82, fy + 20, 288, font_bold, 18, 13, ivory)
+        if idx_f < 2:
+            draw.line([(82, fy + 58), (370, fy + 58)], fill=(138, 108, 52, 120), width=1)
 
-    # D. Parse Anime & Hobbies vs Member Biography
-    anime_hobby_lines, bio_lines = parse_intro_fields(biodata)
+    # =========================================================================
+    # PANEL KANAN: 4 BARIS KOTAK TERSTRUKTUR (x: 416..1224)
+    # =========================================================================
 
-    # E. Row 1: Card Roles & Anime / Hobbies
+    # --- BARIS 1A: CARD ROLES / ROLE KARTU (x: 416..812, y: 124..266) ---
+    draw.rounded_rectangle([416, 124, 812, 266], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    draw.text((436, 138), "CARD ROLES / ROLE KARTU", font=load_font(font_bold, 12), fill=gold)
+    draw_card_suits_vector(draw, start_x=634, cy=145, gold=gold_bright, crimson=crimson)
+    draw_scroll_divider(draw, 436, 792, 164, gold, gold_dim)
+
     role_kartu = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in KARTU_KEYWORDS)]
-    role_anime = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in ANIME_KEYWORDS)]
+    draw_role_pills(draw, role_kartu, start_x=436, start_y=174, max_x=792, font_path=font_bold, box_height=78)
 
-    draw_role_pills(draw, role_kartu, start_x=442, start_y=232, max_x=786, font_path="assets/Poppins-Bold.ttf", box_height=68)
+    # --- BARIS 1B: ANIME & HOBBIES / ANIME & HOBI (x: 828..1224, y: 124..266) ---
+    draw.rounded_rectangle([828, 124, 1224, 266], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    draw.text((848, 138), "ANIME & HOBBIES / ANIME & HOBI", font=load_font(font_bold, 12), fill=gold)
+    draw_scroll_divider(draw, 848, 1204, 164, gold, gold_dim)
+
+    anime_hobby_lines, bio_lines = parse_intro_fields(biodata)
+    role_anime = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in ANIME_KEYWORDS)]
 
     if anime_hobby_lines:
         combined_ah = " • ".join(anime_hobby_lines)
@@ -476,79 +651,101 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
             draw,
             combined_ah,
             x=848,
-            y=232,
-            max_width=346,
-            max_height=68,
-            font_path="assets/Poppins-Regular.ttf",
-            start_size=17,
-            min_size=13,
+            y=174,
+            max_width=356,
+            max_height=78,
+            font_path=font_reg,
+            start_size=16,
+            min_size=12,
             max_lines=3,
             fill=ivory,
             line_spacing_ratio=1.24,
-            v_center=False,
+            v_center=True,
         )
     else:
-        draw_role_pills(draw, role_anime, start_x=848, start_y=232, max_x=1194, font_path="assets/Poppins-Bold.ttf", box_height=68)
+        draw_role_pills(draw, role_anime, start_x=848, start_y=174, max_x=1204, font_path=font_bold, box_height=78)
 
-    # F. Row 2: Profession & Level Badges
-    draw_profession_levels(draw, wibu_lvl, creator_lvl, gaming_lvl, font_level)
+    # --- BARIS 2: PROFESSION & LEVEL / PROFESI & LEVEL (x: 416..1224, y: 280..352) ---
+    draw.rounded_rectangle([416, 280, 1224, 352], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    draw.text((436, 295), "PROFESSION & LEVEL", font=load_font(font_bold, 12), fill=gold)
+    draw.text((436, 315), "DIVISI & TINGKAT AKTIVITAS", font=load_font(font_reg, 11), fill=soft_gray)
+    draw_profession_levels(draw, wibu_lvl, creator_lvl, gaming_lvl, font_bold)
 
-    # G. Row 3: Member Biography (English fallback)
-    bio_text = " ".join(bio_lines) if bio_lines else "Official member of AMBANIMESQD."
+    # --- BARIS 3: MEMBER BIOGRAPHY / BIODATA INTRO (x: 416..1224, y: 366..514) ---
+    draw.rounded_rectangle([416, 366, 1224, 514], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    draw.text((436, 380), "MEMBER BIOGRAPHY / BIODATA INTRO", font=load_font(font_bold, 12), fill=gold)
+    draw_scroll_divider(draw, 436, 1204, 404, gold, gold_dim)
+
+    bio_text = " ".join(bio_lines) if bio_lines else "Official member of AMBANIMESQD • Anggota resmi komunitas AMBANIMESQD."
     bio_color = ivory if bio_lines else soft_gray
-    draw_single_line_fit(
+    draw_fitted_multiline(
         draw,
         bio_text,
-        x=442,
-        y=458,
-        max_width=750,
-        font_path="assets/Poppins-Regular.ttf",
-        start_size=16,
-        min_size=12,
+        x=436,
+        y=414,
+        max_width=768,
+        max_height=86,
+        font_path=font_reg,
+        start_size=17,
+        min_size=13,
+        max_lines=3,
         fill=bio_color,
+        line_spacing_ratio=1.26,
+        v_center=True,
     )
 
-    # H. Row 4: Bottom 3 Boxes (Age/Zodiac, Waifu/Husbu, Member No.)
-    draw_fitted_multiline(
-        draw,
-        umur_zodiak.strip(),
-        x=442,
-        y=580,
-        max_width=216,
-        max_height=42,
-        font_path="assets/Poppins-Bold.ttf",
-        start_size=20,
-        min_size=13,
-        max_lines=2,
-        fill=ivory,
-        line_spacing_ratio=1.18,
-        v_center=False,
+    # --- BARIS 4: 3 KOTAK BAWAH SEJAJAR (y: 528..656) ---
+    bottom_boxes = [
+        (416, 674, "AGE & ZODIAC / UMUR & ZODIAK", sanitize_unicode_text(umur_zodiak) or umur_zodiak.strip()),
+        (690, 950, "WAIFU / HUSBU", sanitize_unicode_text(waifu_husbu) or waifu_husbu.strip()),
+        (966, 1224, "MEMBER NO. / NOMOR", f"Member #{member_number:03d}"),
+    ]
+    for bx1, bx2, b_title, b_val in bottom_boxes:
+        draw.rounded_rectangle([bx1, 528, bx2, 656], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+        draw.text((bx1 + 18, 542), b_title, font=load_font(font_bold, 11), fill=gold)
+        draw_scroll_divider(draw, bx1 + 18, bx2 - 18, 565, gold, gold_dim)
+        draw_fitted_multiline(
+            draw,
+            b_val,
+            x=bx1 + 18,
+            y=575,
+            max_width=(bx2 - bx1) - 36,
+            max_height=66,
+            font_path=font_bold,
+            start_size=20,
+            min_size=13,
+            max_lines=2,
+            fill=ivory,
+            line_spacing_ratio=1.18,
+            v_center=True,
+        )
+
+    # =========================================================================
+    # FOOTER RESMI
+    # =========================================================================
+    draw.text(
+        (56, 675),
+        "VERIFIED COMMUNITY CREDENTIAL  •  KREDENSIAL RESMI KOMUNITAS",
+        font=load_font(font_reg, 11),
+        fill=(165, 142, 92, 255),
     )
-    draw_fitted_multiline(
-        draw,
-        waifu_husbu.strip(),
-        x=713,
-        y=580,
-        max_width=216,
-        max_height=42,
-        font_path="assets/Poppins-Bold.ttf",
-        start_size=20,
-        min_size=13,
-        max_lines=2,
-        fill=ivory,
-        line_spacing_ratio=1.18,
-        v_center=False,
+    draw_ambanime_crest(draw, 996, 681, gold_bright, crimson)
+    draw.text(
+        (1224, 681),
+        "AMBANIMESQD  •  EST. 08/02/25",
+        font=load_font(font_bold, 13),
+        fill=gold_bright,
+        anchor="rm",
     )
-    draw.text((983, 580), f"Member #{member_number:03d}", font=font_val, fill=ivory)
 
     final_rgb = base.convert("RGB")
     output = io.BytesIO()
-    final_rgb.save(output, format="JPEG", quality=86, optimize=True, progressive=True)
+    final_rgb.save(output, format="JPEG", quality=90, optimize=True, progressive=True)
     output.seek(0)
     return output
 
 
-# 7. Bilingual Introduction Modal (<= 100 chars placeholder, refined editorial tone)
+# 8. Bilingual Introduction Modal (<= 100 chars placeholder, refined editorial tone)
 class IntroModal(discord.ui.Modal, title="AMBANIMESQD • Member Dossier"):
     asal = discord.ui.TextInput(
         label="Origin / Domisili",
@@ -670,7 +867,7 @@ class IntroModal(discord.ui.Modal, title="AMBANIMESQD • Member Dossier"):
             )
 
 
-# 8. Persistent Bilingual Intro Button
+# 9. Persistent Bilingual Intro Button
 class IntroButtonView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -685,7 +882,7 @@ class IntroButtonView(discord.ui.View):
         await interaction.response.send_modal(IntroModal())
 
 
-# 9. Bot Initialization (Supabase Pool + Leveling & Streak Cogs)
+# 10. Bot Initialization (Supabase Pool + Leveling & Streak Cogs)
 class AmbanimesqdBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
