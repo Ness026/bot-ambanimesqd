@@ -1396,7 +1396,7 @@ async def help_command(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="jadwal",
-    description="View Anime Release Schedule, Seiyuu casts & episode rating heatmaps / Jadwal anime & rating episode"
+    description="Check anime schedules, Seiyuu casts & episode ratings / Jadwal anime & rating"
 )
 async def jadwal_command(interaction: discord.Interaction):
     embed = discord.Embed(
@@ -1422,7 +1422,7 @@ async def jadwal_command(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="vault",
-    description="Access free editing resources: CC presets, 60FPS Twixtor clips, SFX & typography / Gudang aset editing"
+    description="Access free editing CC presets, 60FPS clips & SFX / Gudang aset editing gratis"
 )
 async def vault_command(interaction: discord.Interaction):
     embed = discord.Embed(
