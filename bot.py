@@ -1,3 +1,4 @@
+import gc
 import io
 import math
 import os
@@ -274,18 +275,12 @@ def load_font(path: str, size: int) -> ImageFont.FreeTypeFont:
         return ImageFont.load_default()
 
 
-def find_logo_path() -> str | None:
-    candidates = [
-        os.path.join("assets", "logo.jpg"),
-        os.path.join("assets", "logo.jpeg"),
-        os.path.join("assets", "logo.png"),
-        "logo.jpg",
-        "logo.jpeg",
-        "logo.png",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return path
+def find_asset_path(filenames: list[str]) -> str | None:
+    for name in filenames:
+        for base_dir in ("assets", "."):
+            candidate = os.path.join(base_dir, name) if base_dir != "." else name
+            if os.path.exists(candidate):
+                return candidate
     return None
 
 
@@ -318,6 +313,12 @@ def paste_circular_image(
     x = cx - diameter // 2
     y = cy - diameter // 2
     base.paste(circle_img, (x, y), mask)
+
+    cropped.close()
+    resized_ss.close()
+    mask_ss.close()
+    mask.close()
+    circle_img.close()
 
     draw = ImageDraw.Draw(base, "RGBA")
     r_main = diameter // 2 + 2
@@ -450,21 +451,17 @@ def draw_fitted_multiline(
         draw_y += chosen_lh
 
 
-# 5. Classic Victorian / Dark Academia Vector Ornaments
+# 5. Classic Victorian Ornaments
 def draw_victorian_corner(draw: ImageDraw.ImageDraw, x: int, y: int, dx: int, dy: int, gold: tuple, gold_dim: tuple):
-    """Ornamen sudut klasik bergaya Victorian Dark Academia."""
+    """Fallback ornamen sudut klasik jika file bg_victorian_library.jpg belum dipasang."""
     outer_len = 44
     inner_len = 26
     draw.line([(x, y), (x + dx * outer_len, y)], fill=gold, width=2)
     draw.line([(x, y), (x, y + dy * outer_len)], fill=gold, width=2)
     draw.line([(x + dx * 6, y + dy * 6), (x + dx * inner_len, y + dy * 6)], fill=gold_dim, width=1)
     draw.line([(x + dx * 6, y + dy * 6), (x + dx * 6, y + dy * inner_len)], fill=gold_dim, width=1)
-
     cx, cy = x + dx * 12, y + dy * 12
-    diamond = [(cx, cy - 5), (cx + 5, cy), (cx, cy + 5), (cx - 5, cy)]
-    draw.polygon(diamond, fill=gold)
-    draw.ellipse([x + dx * outer_len - 2, y - 2, x + dx * outer_len + 2, y + 2], fill=gold)
-    draw.ellipse([x - 2, y + dy * outer_len - 2, x + 2, y + dy * outer_len + 2], fill=gold)
+    draw.polygon([(cx, cy - 5), (cx + 5, cy), (cx, cy + 5), (cx - 5, cy)], fill=gold)
 
 
 def draw_scroll_divider(draw: ImageDraw.ImageDraw, x1: int, x2: int, y: int, gold: tuple, gold_dim: tuple):
@@ -500,7 +497,7 @@ def draw_card_suits_vector(draw: ImageDraw.ImageDraw, start_x: int, cy: int, gol
 def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=74):
     if not roles:
         f_empty = load_font("assets/Poppins-Regular.ttf", 14)
-        draw.text((start_x, start_y + 24), "No card roles assigned yet • Belum ada role kartu", font=f_empty, fill=(165, 156, 144, 255))
+        draw.text((start_x, start_y + 24), "No card roles assigned yet • Belum ada role kartu", font=f_empty, fill=(175, 166, 154, 255))
         return
 
     font = load_font(font_path, 13)
@@ -555,7 +552,7 @@ def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=
             draw.rounded_rectangle(
                 [x, y, x + pill_w, y + pill_h],
                 radius=pill_h // 2,
-                fill=(*fill_color, 232),
+                fill=(*fill_color, 236),
                 outline=(212, 175, 55, 255),
                 width=1,
             )
@@ -570,15 +567,15 @@ def draw_role_pills(draw, roles, start_x, start_y, max_x, font_path, box_height=
 
 
 def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: int, font_path: str):
-    """3 Kapsul Profession & Level sejajar presisi di dalam kotak Profession & Level."""
+    """3 Kapsul Profession & Level sejajar rapi di sisi kanan kotak tanpa menabrak judul."""
     slots = [
-        (824, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 240), (216, 168, 90, 255), (248, 222, 164, 255)),
-        (978, f"CREATOR LV. {creator_lvl}", (58, 26, 36, 240), (235, 111, 146, 255), (252, 218, 228, 255)),
-        (1132, f"GAMER LV. {gaming_lvl}", (26, 32, 62, 240), (124, 138, 255, 255), (226, 232, 255, 255)),
+        (772, f"WIBU LV. {wibu_lvl}", (56, 44, 24, 242), (216, 168, 90, 255), (248, 222, 164, 255)),
+        (944, f"CREATOR LV. {creator_lvl}", (58, 26, 36, 242), (235, 111, 146, 255), (252, 218, 228, 255)),
+        (1116, f"GAMER LV. {gaming_lvl}", (26, 32, 62, 242), (124, 138, 255, 255), (226, 232, 255, 255)),
     ]
 
-    cy = 318
-    half_w = 70
+    cy = 312
+    half_w = 78
     half_h = 17
 
     for cx, label, fill_c, border_c, text_c in slots:
@@ -601,54 +598,88 @@ def draw_profession_levels(draw, wibu_lvl: int, creator_lvl: int, gaming_lvl: in
         draw.text((text_x, text_y), label, font=chosen_font, fill=text_c)
 
 
-# 7. Render AMBANIMESQD Luxury Victorian Dark Academia ID Card (1280x720 HD — 5-Field Dossier + Circular Logo)
+# 7. Render AMBANIMESQD Classic Victorian Gothic Library ID Card (1280x720 HD)
 async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     member_number, asal, gender, umur_raw, hobi_raw, biodata_raw = data
     wibu_lvl, creator_lvl, gaming_lvl = get_member_activity_levels(member.id)
 
     W, H = 1280, 720
-    base = Image.new("RGBA", (W, H), (22, 17, 14, 255))
-    bg_draw = ImageDraw.Draw(base, "RGBA")
-
-    # Background gradien mahoni klasik
-    for y in range(H):
-        ratio = y / H
-        r = int(24 + ratio * 10)
-        g = int(18 + ratio * 7)
-        b = int(15 + ratio * 5)
-        bg_draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
-
-    # Nuansa siluet lengkungan perpustakaan Victorian & pendar cahaya lilin hangat
-    atmo = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    atmo_draw = ImageDraw.Draw(atmo, "RGBA")
-    for arch_x in (485, 705, 925, 1145):
-        atmo_draw.rounded_rectangle(
-            [arch_x - 75, 134, arch_x + 75, 650],
-            radius=75,
-            outline=(212, 175, 55, 14),
-            width=2,
-        )
-    for radius in range(185, 40, -10):
-        alpha = int(18 * (1 - (radius - 40) / 145))
-        atmo_draw.ellipse([230 - radius, 224 - radius, 230 + radius, 224 + radius], fill=(212, 175, 55, alpha))
-    for radius in range(74, 20, -6):
-        alpha = int(24 * (1 - (radius - 20) / 54))
-        atmo_draw.ellipse([90 - radius, 72 - radius, 90 + radius, 72 + radius], fill=(232, 198, 108, alpha))
-    base = Image.alpha_composite(base, atmo)
-
     gold = (212, 175, 55, 255)
-    gold_bright = (232, 198, 108, 255)
-    gold_dim = (138, 108, 52, 210)
+    gold_bright = (234, 200, 112, 255)
+    gold_dim = (162, 128, 62, 220)
     crimson = (168, 38, 46, 255)
-    ivory = (247, 242, 233, 255)
-    soft_gray = (188, 180, 168, 255)
-    panel_fill = (29, 23, 19, 238)
+    ivory = (248, 243, 234, 255)
+    soft_gray = (198, 190, 178, 255)
+    # Panel semi-transparan espresso gelap agar latar perpustakaan Victorian tetap terasa di belakang
+    panel_fill = (22, 16, 13, 214)
 
     font_bold = "assets/Poppins-Bold.ttf"
     font_reg = "assets/Poppins-Regular.ttf"
 
-    # Logo Bulat Berborder Emas di Header Kiri Atas & Footer
-    logo_path = find_logo_path()
+    # Muat latar belakang perpustakaan klasik Victorian (bg_victorian_library.jpg)
+    bg_path = find_asset_path([
+        "bg_victorian_library.jpg",
+        "bg_victorian_library.jpeg",
+        "bg_victorian_library.png",
+        "victorian_bg.jpg",
+    ])
+    has_custom_bg = False
+    if bg_path:
+        try:
+            with Image.open(bg_path) as raw_bg:
+                base = raw_bg.convert("RGBA").resize((W, H), Image.Resampling.LANCZOS)
+                has_custom_bg = True
+        except Exception as e:
+            print(f"[ID Card BG Warning] {e}")
+
+    if not has_custom_bg:
+        base = Image.new("RGBA", (W, H), (22, 17, 14, 255))
+        bg_draw = ImageDraw.Draw(base, "RGBA")
+        for y in range(H):
+            ratio = y / H
+            bg_draw.line(
+                [(0, y), (W, y)],
+                fill=(int(24 + ratio * 10), int(18 + ratio * 7), int(15 + ratio * 5), 255),
+            )
+        bg_draw.rounded_rectangle([18, 18, W - 18, H - 18], radius=20, outline=gold, width=2)
+        bg_draw.rounded_rectangle([28, 28, W - 28, H - 28], radius=14, outline=gold_dim, width=1)
+        draw_victorian_corner(bg_draw, 34, 34, 1, 1, gold, gold_dim)
+        draw_victorian_corner(bg_draw, W - 34, 34, -1, 1, gold, gold_dim)
+        draw_victorian_corner(bg_draw, 34, H - 34, 1, -1, gold, gold_dim)
+        draw_victorian_corner(bg_draw, W - 34, H - 34, -1, -1, gold, gold_dim)
+
+    # Layer Overlay Semi-Transparan untuk Semua Panel & Header
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ov_draw = ImageDraw.Draw(overlay, "RGBA")
+
+    # Header Pill Kanan Atas (aman dari ukiran sudut kanan atas)
+    ov_draw.rounded_rectangle([886, 52, 1184, 88], radius=18, fill=(26, 19, 15, 224), outline=gold_dim, width=1)
+
+    # Panel Kiri (Avatar & Identitas Dasar)
+    ov_draw.rounded_rectangle([68, 124, 408, 646], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    # Panel Kanan Baris 1: Card Roles
+    ov_draw.rounded_rectangle([426, 124, 1212, 262], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    # Panel Kanan Baris 2: Profession & Level
+    ov_draw.rounded_rectangle([426, 276, 1212, 348], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    # Panel Kanan Baris 3: Member Biography
+    ov_draw.rounded_rectangle([426, 362, 1212, 510], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    # Panel Kanan Baris 4: 3 Kotak Bawah (Age / Umur, Hobbies / Hobi, Member No.)
+    ov_draw.rounded_rectangle([426, 524, 636, 646], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    ov_draw.rounded_rectangle([650, 524, 988, 646], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+    ov_draw.rounded_rectangle([1002, 524, 1212, 646], radius=16, fill=panel_fill, outline=gold_dim, width=1)
+
+    # Bar Footer Transparan di Tengah Bawah (aman dari ukiran sudut kiri & kanan bawah)
+    ov_draw.rounded_rectangle([104, 654, 1176, 682], radius=14, fill=(20, 15, 12, 210), outline=(138, 108, 52, 150), width=1)
+
+    base = Image.alpha_composite(base, overlay)
+    overlay.close()
+
+    # Logo Bulat Berborder Emas di Header Kiri Atas (aman dari ukiran sudut kiri atas)
+    logo_path = find_asset_path(["logo.jpg", "logo.jpeg", "logo.png"])
     logo_img = None
     if logo_path:
         try:
@@ -656,9 +687,9 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
             paste_circular_image(
                 base,
                 logo_img,
-                cx=90,
+                cx=116,
                 cy=72,
-                diameter=62,
+                diameter=58,
                 outer_ring_color=gold_bright,
                 inner_ring_color=gold_dim,
                 ring_width=2,
@@ -670,56 +701,43 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
 
     draw = ImageDraw.Draw(base, "RGBA")
 
-    # Bingkai ganda & 4 ornamen sudut Victorian
-    draw.rounded_rectangle([18, 18, W - 18, H - 18], radius=20, outline=gold, width=2)
-    draw.rounded_rectangle([28, 28, W - 28, H - 28], radius=14, outline=gold_dim, width=1)
-    draw_victorian_corner(draw, 34, 34, 1, 1, gold, gold_dim)
-    draw_victorian_corner(draw, W - 34, 34, -1, 1, gold, gold_dim)
-    draw_victorian_corner(draw, 34, H - 34, 1, -1, gold, gold_dim)
-    draw_victorian_corner(draw, W - 34, H - 34, -1, -1, gold, gold_dim)
-
     # Header Utama
-    title_x = 142 if logo_img else 58
-    draw.text((title_x, 45), "AMBANIMESQD MEMBER PASS", font=load_font(font_bold, 27), fill=gold_bright)
+    title_x = 164 if logo_img else 88
+    draw.text((title_x, 45), "AMBANIMESQD MEMBER PASS", font=load_font(font_bold, 26), fill=gold_bright)
     draw.text(
-        (title_x, 80),
+        (title_x, 79),
         f"KARTU IDENTITAS RESMI  •  DISCORD ID: {member.id}",
         font=load_font(font_reg, 14),
         fill=soft_gray,
     )
-
-    # Pill Badge Kanan Atas
-    draw.rounded_rectangle([920, 50, 1224, 86], radius=18, fill=(40, 31, 24, 240), outline=gold_dim, width=1)
-    draw.text((1072, 68), "OFFICIAL DOSSIER • ARSIP RESMI", font=load_font(font_bold, 11), fill=gold_bright, anchor="mm")
-    draw_scroll_divider(draw, 56, 1224, 114, gold, gold_dim)
+    draw.text((1035, 70), "OFFICIAL DOSSIER • ARSIP RESMI", font=load_font(font_bold, 11), fill=gold_bright, anchor="mm")
+    draw_scroll_divider(draw, 88, 1184, 112, gold, gold_dim)
 
     # =========================================================================
-    # PANEL KIRI: AVATAR BULAT, NAMA BERSIH & 3 IDENTITAS (x: 56..404)
+    # PANEL KIRI: AVATAR BULAT, NAMA BERSIH & 3 IDENTITAS (x: 68..408)
     # =========================================================================
-    draw.rounded_rectangle([56, 130, 404, 654], radius=16, fill=panel_fill, outline=gold_dim, width=1)
-
     avatar_bytes = await member.display_avatar.with_size(256).read()
-    avatar_src = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-    paste_circular_image(
-        base,
-        avatar_src,
-        cx=230,
-        cy=224,
-        diameter=144,
-        outer_ring_color=gold_bright,
-        inner_ring_color=gold_dim,
-        ring_width=2,
-        outer_gap=7,
-        jewel_dots=8,
-    )
+    with Image.open(io.BytesIO(avatar_bytes)) as avatar_raw:
+        paste_circular_image(
+            base,
+            avatar_raw,
+            cx=238,
+            cy=216,
+            diameter=138,
+            outer_ring_color=gold_bright,
+            inner_ring_color=gold_dim,
+            ring_width=2,
+            outer_gap=7,
+            jewel_dots=8,
+        )
 
     draw = ImageDraw.Draw(base, "RGBA")
 
     # Nama Member (Normalisasi NFKC + Pembersih Tag + Auto-Fit Anti-Terpotong)
     display_name = clean_display_name(member.display_name, member.name)
-    draw_single_line_fit(draw, display_name, 230, 330, 308, font_bold, 24, 16, ivory, anchor="mm")
-    draw_single_line_fit(draw, f"@{member.name}", 230, 358, 308, font_reg, 15, 12, soft_gray, anchor="mm")
-    draw_scroll_divider(draw, 84, 376, 382, gold, gold_dim)
+    draw_single_line_fit(draw, display_name, 238, 320, 296, font_bold, 23, 15, ivory, anchor="mm")
+    draw_single_line_fit(draw, f"@{member.name}", 238, 348, 296, font_reg, 14, 12, soft_gray, anchor="mm")
+    draw_scroll_divider(draw, 94, 382, 372, gold, gold_dim)
 
     joined_str = member.joined_at.strftime("%d %b %Y") if member.joined_at else datetime.now().strftime("%d %b %Y")
     gender_norm = detect_gender(gender)
@@ -730,44 +748,41 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     )
 
     left_fields = [
-        ("ORIGIN / DOMISILI", sanitize_unicode_text(asal) or asal.strip() or "-", 398),
-        ("MEMBER SINCE / BERGABUNG", joined_str, 468),
-        ("GENDER / JENIS KELAMIN", gender_display or "-", 538),
+        ("ORIGIN / DOMISILI", sanitize_unicode_text(asal) or asal.strip() or "-", 388),
+        ("MEMBER SINCE / BERGABUNG", joined_str, 456),
+        ("GENDER / JENIS KELAMIN", gender_display or "-", 524),
     ]
     for idx_f, (lbl, val, fy) in enumerate(left_fields):
-        draw.text((84, fy), lbl, font=load_font(font_bold, 11), fill=gold)
-        draw_single_line_fit(draw, val, 84, fy + 19, 292, font_bold, 18, 13, ivory)
+        draw.text((92, fy), lbl, font=load_font(font_bold, 11), fill=gold)
+        draw_single_line_fit(draw, val, 92, fy + 19, 292, font_bold, 18, 13, ivory)
         if idx_f < 2:
-            draw.line([(84, fy + 52), (376, fy + 52)], fill=(138, 108, 52, 120), width=1)
+            draw.line([(92, fy + 52), (384, fy + 52)], fill=(162, 128, 62, 130), width=1)
 
     # Badge Verifikasi di Dasar Panel Kiri
-    draw.rounded_rectangle([84, 606, 376, 636], radius=15, fill=(38, 29, 23, 240), outline=(138, 108, 52, 160), width=1)
-    draw.text((230, 621), "VERIFIED CREDENTIAL • KARTU RESMI", font=load_font(font_bold, 10), fill=gold_bright, anchor="mm")
+    draw.rounded_rectangle([92, 594, 384, 624], radius=15, fill=(36, 27, 21, 235), outline=(162, 128, 62, 175), width=1)
+    draw.text((238, 609), "VERIFIED CREDENTIAL • KARTU RESMI", font=load_font(font_bold, 10), fill=gold_bright, anchor="mm")
 
     # =========================================================================
-    # PANEL KANAN: 4 BARIS KOTAK TERSTRUKTUR (x: 422..1224)
+    # PANEL KANAN: 4 BARIS KOTAK TERSTRUKTUR (x: 426..1212)
     # =========================================================================
 
-    # --- BARIS 1: CARD ROLES / ROLE KARTU (Full Width x: 422..1224, y: 130..268) ---
-    draw.rounded_rectangle([422, 130, 1224, 268], radius=16, fill=panel_fill, outline=gold_dim, width=1)
-    draw.text((444, 144), "CARD ROLES / ROLE KARTU", font=load_font(font_bold, 12), fill=gold)
-    draw_card_suits_vector(draw, start_x=644, cy=151, gold=gold_bright, crimson=crimson)
-    draw.text((1202, 145), "COMMUNITY HOUSE & RANK", font=load_font(font_reg, 11), fill=soft_gray, anchor="ra")
-    draw_scroll_divider(draw, 444, 1202, 170, gold, gold_dim)
+    # --- BARIS 1: CARD ROLES / ROLE KARTU (x: 426..1212, y: 124..262) ---
+    draw.text((446, 138), "CARD ROLES / ROLE KARTU", font=load_font(font_bold, 12), fill=gold)
+    draw_card_suits_vector(draw, start_x=646, cy=145, gold=gold_bright, crimson=crimson)
+    draw.text((1192, 139), "COMMUNITY HOUSE & RANK", font=load_font(font_reg, 11), fill=soft_gray, anchor="ra")
+    draw_scroll_divider(draw, 446, 1192, 164, gold, gold_dim)
 
     role_kartu = [r for r in reversed(member.roles) if any(k in r.name.upper() for k in KARTU_KEYWORDS)]
-    draw_role_pills(draw, role_kartu, start_x=444, start_y=180, max_x=1202, font_path=font_bold, box_height=76)
+    draw_role_pills(draw, role_kartu, start_x=446, start_y=174, max_x=1192, font_path=font_bold, box_height=76)
 
-    # --- BARIS 2: PROFESSION & LEVEL (x: 422..1224, y: 282..354) ---
-    draw.rounded_rectangle([422, 282, 1224, 354], radius=16, fill=panel_fill, outline=gold_dim, width=1)
-    draw.text((444, 297), "PROFESSION & LEVEL", font=load_font(font_bold, 12), fill=gold)
-    draw.text((444, 318), "DIVISI & TINGKAT AKTIVITAS", font=load_font(font_reg, 11), fill=soft_gray)
+    # --- BARIS 2: PROFESSION & LEVEL (x: 426..1212, y: 276..348) ---
+    draw.text((446, 290), "PROFESSION & LEVEL", font=load_font(font_bold, 12), fill=gold)
+    draw.text((446, 311), "DIVISI & TINGKAT AKTIVITAS", font=load_font(font_reg, 11), fill=soft_gray)
     draw_profession_levels(draw, wibu_lvl, creator_lvl, gaming_lvl, font_bold)
 
-    # --- BARIS 3: MEMBER BIOGRAPHY / BIODATA (x: 422..1224, y: 368..516) ---
-    draw.rounded_rectangle([422, 368, 1224, 516], radius=16, fill=panel_fill, outline=gold_dim, width=1)
-    draw.text((444, 382), "MEMBER BIOGRAPHY / BIODATA", font=load_font(font_bold, 12), fill=gold)
-    draw_scroll_divider(draw, 444, 1202, 406, gold, gold_dim)
+    # --- BARIS 3: MEMBER BIOGRAPHY / BIODATA (x: 426..1212, y: 362..510) ---
+    draw.text((446, 376), "MEMBER BIOGRAPHY / BIODATA", font=load_font(font_bold, 12), fill=gold)
+    draw_scroll_divider(draw, 446, 1192, 400, gold, gold_dim)
 
     hobi_clean, bio_clean = extract_hobby_and_bio(hobi_raw, biodata_raw)
     bio_text = bio_clean if bio_clean else "Official member of AMBANIMESQD • Anggota resmi komunitas AMBANIMESQD."
@@ -775,9 +790,9 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     draw_fitted_multiline(
         draw,
         bio_text,
-        x=444,
-        y=416,
-        max_width=758,
+        x=446,
+        y=410,
+        max_width=746,
         max_height=88,
         font_path=font_reg,
         start_size=17,
@@ -788,24 +803,23 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
         v_center=True,
     )
 
-    # --- BARIS 4: 3 KOTAK BAWAH SEJAJAR (AGE/UMUR, HOBBIES/HOBI, MEMBER NO.) (y: 530..654) ---
+    # --- BARIS 4: 3 KOTAK BAWAH SEJAJAR (AGE/UMUR, HOBBIES/HOBI, MEMBER NO.) (y: 524..646) ---
     age_display = format_age_display(umur_raw)
     bottom_boxes = [
-        (422, 648, "AGE / UMUR", age_display),
-        (664, 982, "HOBBIES / HOBI", hobi_clean),
-        (998, 1224, "MEMBER NO. / NOMOR", f"Member #{member_number:03d}"),
+        (426, 636, "AGE / UMUR", age_display),
+        (650, 988, "HOBBIES / HOBI", hobi_clean),
+        (1002, 1212, "MEMBER NO. / NOMOR", f"Member #{member_number:03d}"),
     ]
     for bx1, bx2, b_title, b_val in bottom_boxes:
-        draw.rounded_rectangle([bx1, 530, bx2, 654], radius=16, fill=panel_fill, outline=gold_dim, width=1)
-        draw.text((bx1 + 18, 544), b_title, font=load_font(font_bold, 11), fill=gold)
-        draw_scroll_divider(draw, bx1 + 18, bx2 - 18, 567, gold, gold_dim)
+        draw.text((bx1 + 18, 538), b_title, font=load_font(font_bold, 11), fill=gold)
+        draw_scroll_divider(draw, bx1 + 18, bx2 - 18, 561, gold, gold_dim)
         draw_fitted_multiline(
             draw,
             b_val,
             x=bx1 + 18,
-            y=576,
+            y=570,
             max_width=(bx2 - bx1) - 36,
-            max_height=66,
+            max_height=64,
             font_path=font_bold,
             start_size=19,
             min_size=13,
@@ -819,38 +833,44 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     # FOOTER RESMI DENGAN SEGEL LOGO BULAT
     # =========================================================================
     draw.text(
-        (56, 675),
+        (120, 668),
         "AMBANIMESQD.DPDNS.ORG  •  OFFICIAL MEMBER REGISTRY",
         font=load_font(font_reg, 11),
-        fill=(165, 142, 92, 255),
+        fill=(192, 166, 108, 255),
+        anchor="lm",
     )
     if logo_img:
         try:
             paste_circular_image(
                 base,
                 logo_img,
-                cx=992,
-                cy=680,
-                diameter=20,
+                cx=932,
+                cy=668,
+                diameter=18,
                 outer_ring_color=gold_bright,
                 ring_width=1,
             )
             draw = ImageDraw.Draw(base, "RGBA")
         except Exception:
             pass
+        finally:
+            logo_img.close()
 
     draw.text(
-        (1224, 680),
+        (1160, 668),
         "AMBANIMESQD  •  EST. 08/02/25",
-        font=load_font(font_bold, 13),
+        font=load_font(font_bold, 12),
         fill=gold_bright,
         anchor="rm",
     )
 
     final_rgb = base.convert("RGB")
+    base.close()
     output = io.BytesIO()
     final_rgb.save(output, format="JPEG", quality=92, optimize=True, progressive=True)
+    final_rgb.close()
     output.seek(0)
+    gc.collect()
     return output
 
 
