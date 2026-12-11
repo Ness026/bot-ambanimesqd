@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="mahoganyBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#18120F" />
+      <stop offset="100%" stop-color="#221914" />
+    </linearGradient>
+    <radialGradient id="candleGlow" cx="230" cy="224" r="185" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#D4AF37" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  
+  <rect width="1280" height="720" fill="url(#mahoganyBg)" />
+  <g stroke="#D4AF37" stroke-opacity="0.06" stroke-width="2" fill="none">
+    <rect x="410" y="134" width="150" height="516" rx="75" />
+    <rect x="630" y="134" width="150" height="516" rx="75" />
+    <rect x="850" y="134" width="150" height="516" rx="75" />
+    <rect x="1070" y="134" width="150" height="516" rx="75" />
+  </g>
+  <circle cx="230" cy="224" r="185" fill="url(#candleGlow)" />
+
+  
+  <rect x="18" y="18" width="1244" height="684" rx="20" fill="none" stroke="#D4AF37" stroke-width="2" />
+  <rect x="28" y="28" width="1224" height="664" rx="14" fill="none" stroke="#8A6C34" stroke-width="1" />
+
+  <g stroke="#D4AF37" fill="none">
+    <path d="M34 78 V34 H78" stroke-width="2" />
+    <path d="M40 60 V40 H60" stroke="#8A6C34" stroke-width="1" />
+    <polygon points="46,41 51,46 46,51 41,46" fill="#D4AF37" stroke="none" />
+
+    <path d="M1202 34 H1246 V78" stroke-width="2" />
+    <path d="M1220 40 H1240 V60" stroke="#8A6C34" stroke-width="1" />
+    <polygon points="1234,41 1239,46 1234,51 1229,46" fill="#D4AF37" stroke="none" />
+
+    <path d="M34 642 V686 H78" stroke-width="2" />
+    <path d="M40 660 V680 H60" stroke="#8A6C34" stroke-width="1" />
+    <polygon points="46,669 51,674 46,679 41,674" fill="#D4AF37" stroke="none" />
+
+    <path d="M1202 686 H1246 V642" stroke-width="2" />
+    <path d="M1220 680 H1240 V660" stroke="#8A6C34" stroke-width="1" />
+    <polygon points="1234,669 1239,674 1234,679 1229,674" fill="#D4AF37" stroke="none" />
+  </g>
+
+  
+  <circle cx="90" cy="72" r="31" fill="#2A211B" />
+  <circle cx="90" cy="72" r="33" fill="none" stroke="#E8C66C" stroke-width="2" />
+  <circle cx="90" cy="72" r="38" fill="none" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <text x="142" y="70" font-family="Poppins, sans-serif" font-size="27" font-weight="700" fill="#E8C66C">AMBANIMESQD MEMBER PASS</text>
+  <text x="142" y="94" font-family="Poppins, sans-serif" font-size="14" fill="#BCB4A8">KARTU IDENTITAS RESMI  •  DISCORD ID: 000000000000000000</text>
+
+  <rect x="920" y="50" width="304" height="36" rx="18" fill="#281F18" stroke="#8A6C34" stroke-width="1" />
+  <text x="1072" y="72" text-anchor="middle" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#E8C66C">OFFICIAL DOSSIER • ARSIP RESMI</text>
+  <line x1="56" y1="114" x2="1224" y2="114" stroke="#8A6C34" stroke-width="1" />
+  <polygon points="640,110 646,114 640,118 634,114" fill="#D4AF37" />
+
+  
+  <rect x="56" y="130" width="348" height="524" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <circle cx="230" cy="224" r="72" fill="#2A211B" />
+  <circle cx="230" cy="224" r="74" fill="none" stroke="#E8C66C" stroke-width="2" />
+  <circle cx="230" cy="224" r="81" fill="none" stroke="#8A6C34" stroke-width="1" />
+
+  <text x="230" y="335" text-anchor="middle" font-family="Poppins, sans-serif" font-size="23" font-weight="700" fill="#F7F2E9">Member Name</text>
+  <text x="230" y="361" text-anchor="middle" font-family="Poppins, sans-serif" font-size="14" fill="#BCB4A8">@username</text>
+  <line x1="84" y1="382" x2="376" y2="382" stroke="#8A6C34" stroke-width="1" />
+
+  <text x="84" y="408" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">ORIGIN / DOMISILI</text>
+  <text x="84" y="432" font-family="Poppins, sans-serif" font-size="18" font-weight="700" fill="#F7F2E9">Bandung, Indonesia</text>
+  <line x1="84" y1="450" x2="376" y2="450" stroke="#8A6C34" stroke-opacity="0.45" stroke-width="1" />
+
+  <text x="84" y="478" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">MEMBER SINCE / BERGABUNG</text>
+  <text x="84" y="502" font-family="Poppins, sans-serif" font-size="18" font-weight="700" fill="#F7F2E9">04 Mar 2025</text>
+  <line x1="84" y1="520" x2="376" y2="520" stroke="#8A6C34" stroke-opacity="0.45" stroke-width="1" />
+
+  <text x="84" y="548" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">GENDER / JENIS KELAMIN</text>
+  <text x="84" y="572" font-family="Poppins, sans-serif" font-size="18" font-weight="700" fill="#F7F2E9">Male • Pria</text>
+
+  <rect x="84" y="606" width="292" height="30" rx="15" fill="#261D17" stroke="#8A6C34" stroke-width="1" />
+  <text x="230" y="625" text-anchor="middle" font-family="Poppins, sans-serif" font-size="10" font-weight="700" fill="#E8C66C">VERIFIED CREDENTIAL • KARTU RESMI</text>
+
+  
+  
+  <rect x="422" y="130" width="802" height="138" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="444" y="155" font-family="Poppins, sans-serif" font-size="12" font-weight="700" fill="#D4AF37">CARD ROLES / ROLE KARTU</text>
+  <text x="1202" y="155" text-anchor="end" font-family="Poppins, sans-serif" font-size="11" fill="#BCB4A8">COMMUNITY HOUSE &amp; RANK</text>
+  <line x1="444" y1="170" x2="1202" y2="170" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <rect x="422" y="282" width="802" height="72" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="444" y="310" font-family="Poppins, sans-serif" font-size="12" font-weight="700" fill="#D4AF37">PROFESSION &amp; LEVEL</text>
+  <text x="444" y="330" font-family="Poppins, sans-serif" font-size="11" fill="#BCB4A8">DIVISI &amp; TINGKAT AKTIVITAS</text>
+  <rect x="754" y="301" width="140" height="34" rx="17" fill="#382C18" stroke="#D8A85A" stroke-width="1" />
+  <text x="824" y="322" text-anchor="middle" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#F8DEA4">WIBU LV. 1</text>
+  <rect x="908" y="301" width="140" height="34" rx="17" fill="#3A1A24" stroke="#EB6F92" stroke-width="1" />
+  <text x="978" y="322" text-anchor="middle" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#FCDAE4">CREATOR LV. 1</text>
+  <rect x="1062" y="301" width="140" height="34" rx="17" fill="#1A203E" stroke="#7C8AFF" stroke-width="1" />
+  <text x="1132" y="322" text-anchor="middle" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#E2E8FF">GAMER LV. 1</text>
+
+  
+  <rect x="422" y="368" width="802" height="148" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="444" y="394" font-family="Poppins, sans-serif" font-size="12" font-weight="700" fill="#D4AF37">MEMBER BIOGRAPHY / BIODATA</text>
+  <line x1="444" y1="406" x2="1202" y2="406" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <rect x="422" y="530" width="226" height="124" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="440" y="555" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">AGE / UMUR</text>
+  <line x1="440" y1="567" x2="630" y2="567" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <rect x="664" y="530" width="318" height="124" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="682" y="555" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">HOBBIES / HOBI</text>
+  <line x1="682" y1="567" x2="964" y2="567" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <rect x="998" y="530" width="226" height="124" rx="16" fill="#1D1713" stroke="#8A6C34" stroke-width="1.2" />
+  <text x="1016" y="555" font-family="Poppins, sans-serif" font-size="11" font-weight="700" fill="#D4AF37">MEMBER NO. / NOMOR</text>
+  <line x1="1016" y1="567" x2="1206" y2="567" stroke="#8A6C34" stroke-width="1" />
+
+  
+  <text x="56" y="683" font-family="Poppins, sans-serif" font-size="11" fill="#A58E5C">AMBANIMESQD.DPDNS.ORG  •  OFFICIAL MEMBER REGISTRY</text>
+  <circle cx="992" cy="680" r="10" fill="#2A211B" stroke="#E8C66C" stroke-width="1" />
+  <text x="1224" y="684" text-anchor="end" font-family="Poppins, sans-serif" font-size="13" font-weight="700" fill="#E8C66C">AMBANIMESQD  •  EST. 08/02/25</text>
+</svg>
