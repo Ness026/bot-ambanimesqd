@@ -1,3 +1,4 @@
+import gc
 import io
 import os
 import re
@@ -259,7 +260,10 @@ async def render_duo_streak_card(
                 fill=(*halo_rgb, a_glow),
             )
 
-    img = Image.alpha_composite(img, glow_layer)
+    composited = Image.alpha_composite(img, glow_layer)
+    img.close()
+    glow_layer.close()
+    img = composited
     draw = ImageDraw.Draw(img, "RGBA")
 
     gold = (212, 175, 55, 255)
@@ -317,10 +321,15 @@ async def render_duo_streak_card(
 
         try:
             av_bytes = await usr.display_avatar.with_size(256).read()
-            av_img = Image.open(io.BytesIO(av_bytes)).convert("RGBA").resize((av_size, av_size), Image.Resampling.LANCZOS)
-            mask = Image.new("L", (av_size, av_size), 0)
-            ImageDraw.Draw(mask).ellipse((0, 0, av_size - 1, av_size - 1), fill=255)
-            img.paste(av_img, (ax, ay), mask)
+            with io.BytesIO(av_bytes) as av_buf, Image.open(av_buf) as av_raw:
+                av_rgba = av_raw.convert("RGBA")
+                av_img = av_rgba.resize((av_size, av_size), Image.Resampling.LANCZOS)
+                av_rgba.close()
+                mask = Image.new("L", (av_size, av_size), 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, av_size - 1, av_size - 1), fill=255)
+                img.paste(av_img, (ax, ay), mask)
+                av_img.close()
+                mask.close()
         except Exception:
             draw.ellipse([ax, ay, ax + av_size, ay + av_size], fill=(48, 40, 34, 255))
 
@@ -382,9 +391,13 @@ async def render_duo_streak_card(
     stats_line = f"BEST RECORD: {longest_streak} {best_unit}   •   {status_txt}"
     draw.text((cx, 444), stats_line, font=font_sub, fill=muted, anchor="mm")
 
+    final_rgb = img.convert("RGB")
+    img.close()
     out = io.BytesIO()
-    img.convert("RGB").save(out, format="JPEG", quality=92, optimize=True)
+    final_rgb.save(out, format="JPEG", quality=92, optimize=True)
+    final_rgb.close()
     out.seek(0)
+    gc.collect()
     return out
 
 
@@ -1199,15 +1212,19 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
 
         stage = get_flame_stage(cur)
         card_buf = await render_duo_streak_card(interaction.user, partner, cur, best, caller_lit, partner_lit)
-        file = discord.File(fp=card_buf, filename=f"duo_streak_{interaction.user.id}_{partner.id}.jpg")
+        try:
+            file = discord.File(fp=card_buf, filename=f"duo_streak_{interaction.user.id}_{partner.id}.jpg")
 
-        await interaction.followup.send(
-            content=(
-                f"{stage['icon']} **AMBANIMESQD DUO STREAK — {interaction.user.mention} × {partner.mention}**\n"
-                f"Stage / Tingkatan: **{stage['title']}** • **{cur} Days** *(Best Record: {best}d)*"
-            ),
-            file=file,
-        )
+            await interaction.followup.send(
+                content=(
+                    f"{stage['icon']} **AMBANIMESQD DUO STREAK — {interaction.user.mention} × {partner.mention}**\n"
+                    f"Stage / Tingkatan: **{stage['title']}** • **{cur} Days** *(Best Record: {best}d)*"
+                ),
+                file=file,
+            )
+        finally:
+            card_buf.close()
+            gc.collect()
 
     @app_commands.command(
         name="leaderboard",

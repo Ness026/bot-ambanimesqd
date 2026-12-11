@@ -4,6 +4,8 @@ import math
 import os
 import re
 import sqlite3
+import time
+import traceback
 import unicodedata
 from datetime import datetime
 
@@ -43,6 +45,10 @@ JADWAL_WEB_URL = "https://ambanimesqd.dpdns.org/jadwal.html"
 MEMBER_WEB_URL = "https://ambanimesqd.dpdns.org/member.html"
 VAULT_WEB_URL = "https://ambanimesqd.dpdns.org/vault.html"
 OWNER_WEB_URL = "https://lythness.devs.surf/"
+
+# Real-time web sync cooldown (seconds per user)
+MEMBER_SYNC_COOLDOWN = 60
+_member_sync_cooldowns: dict[int, float] = {}
 
 # Server Role Keywords
 KARTU_KEYWORDS = ["KING", "QUEEN", "JACK", "SPADE", "DIAMOND", "HEART", "CLUB"]
@@ -91,6 +97,75 @@ class MemberDirectoryView(discord.ui.View):
             emoji="🌐",
             style=discord.ButtonStyle.link,
             url=MEMBER_WEB_URL
+        ))
+
+
+class KtpActionView(discord.ui.View):
+    def __init__(self, target_user_id: int):
+        super().__init__(timeout=600)
+        self.target_user_id = target_user_id
+        self.add_item(discord.ui.Button(
+            label="View in Registry • Lihat di Direktori",
+            emoji="🌐",
+            style=discord.ButtonStyle.link,
+            url=MEMBER_WEB_URL
+        ))
+
+    @discord.ui.button(
+        label="Edit Dossier • Ubah Data",
+        emoji="✏️",
+        style=discord.ButtonStyle.secondary,
+    )
+    async def edit_dossier_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.target_user_id:
+            await interaction.response.send_message(
+                "Only the card owner can edit their dossier.\n"
+                "*(Hanya pemilik kartu identitas ini yang dapat mengubah data profilnya.)*",
+                ephemeral=True,
+            )
+            return
+
+        data = await get_member_data(interaction.user.id)
+        if not data:
+            await interaction.response.send_message(
+                "Your dossier was not found in the registry. Please submit a new introduction first.\n"
+                "*(Data profilmu tidak ditemukan di arsip. Silakan isi formulir intro terlebih dahulu.)*",
+                ephemeral=True,
+            )
+            return
+
+        _, asal, gender, umur_raw, hobi_raw, biodata_raw = data
+        hobi_clean, bio_clean = extract_hobby_and_bio(hobi_raw or "", biodata_raw or "")
+        await interaction.response.send_modal(
+            EditIntroModal(
+                asal_default=asal or "",
+                umur_default=umur_raw or "",
+                gender_default=gender or "",
+                hobi_default="" if hobi_clean == "-" else hobi_clean,
+                bio_default=bio_clean,
+            )
+        )
+
+
+class JadwalLinkView(discord.ui.View):
+    def __init__(self):
+        super().__init__()
+        self.add_item(discord.ui.Button(
+            label="Open Anime Schedule • Buka Jadwal Anime",
+            emoji="📅",
+            style=discord.ButtonStyle.link,
+            url=JADWAL_WEB_URL
+        ))
+
+
+class VaultLinkView(discord.ui.View):
+    def __init__(self):
+        super().__init__()
+        self.add_item(discord.ui.Button(
+            label="Open Creator Vault • Buka Gudang Aset",
+            emoji="📁",
+            style=discord.ButtonStyle.link,
+            url=VAULT_WEB_URL
         ))
 
 
@@ -874,6 +949,84 @@ async def generate_id_card(member: discord.Member, data: tuple) -> io.BytesIO:
     return output
 
 
+async def _apply_dossier_roles_and_save(
+    interaction: discord.Interaction,
+    asal_raw: str,
+    umur_raw: str,
+    gender_raw: str,
+    hobi_raw: str,
+    bio_raw: str,
+    assign_member_role: bool = True,
+) -> tuple[discord.Member, tuple, list[str]]:
+    """Apply member/gender roles, save dossier to Supabase, and return (member, card_data, role_info)."""
+    member = interaction.user
+    roles_to_add = []
+    roles_to_remove = []
+    role_info = []
+
+    if interaction.guild:
+        if assign_member_role:
+            member_role = interaction.guild.get_role(MEMBER_ROLE_ID)
+            if member_role:
+                role_info.append(member_role.name)
+                if member_role not in member.roles:
+                    roles_to_add.append(member_role)
+
+        gender_type = detect_gender(gender_raw)
+        male_role = interaction.guild.get_role(MALE_ROLE_ID)
+        female_role = interaction.guild.get_role(FEMALE_ROLE_ID)
+
+        if gender_type == "male" and male_role:
+            role_info.append(male_role.name)
+            if male_role not in member.roles:
+                roles_to_add.append(male_role)
+            if female_role and female_role in member.roles:
+                roles_to_remove.append(female_role)
+        elif gender_type == "female" and female_role:
+            role_info.append(female_role.name)
+            if female_role not in member.roles:
+                roles_to_add.append(female_role)
+            if male_role and male_role in member.roles:
+                roles_to_remove.append(male_role)
+
+        try:
+            if roles_to_add:
+                await member.add_roles(*roles_to_add, reason="Updated member dossier")
+            if roles_to_remove:
+                await member.remove_roles(*roles_to_remove, reason="Updated gender role")
+        except discord.Forbidden:
+            print(
+                f"WARNING: Missing role hierarchy permissions for {member.display_name}. "
+                f"Ensure bot role sits above CLUB and Gender roles."
+            )
+        except Exception as e:
+            print(f"Role assignment error: {e}")
+
+        try:
+            member = await interaction.guild.fetch_member(member.id)
+        except Exception:
+            pass
+
+    asal_clean = asal_raw.strip()
+    umur_clean = umur_raw.strip()
+    gender_clean = gender_raw.strip()
+    hobi_clean = hobi_raw.strip()
+    bio_clean = bio_raw.strip()
+
+    web_roles = get_member_web_roles(member) if isinstance(member, discord.Member) else []
+    member_number = await save_member_data(
+        member,
+        asal_clean,
+        gender_clean,
+        umur_clean,
+        hobi_clean,
+        bio_clean,
+        web_roles,
+    )
+    data = (member_number, asal_clean, gender_clean, umur_clean, hobi_clean, bio_clean)
+    return member, data, role_info
+
+
 # 8. Bilingual Introduction Modal (5 Clean Fields: Domisili, Umur, Gender, Hobi, Biodata)
 class IntroModal(discord.ui.Modal, title="AMBANIMESQD • Member Dossier"):
     asal = discord.ui.TextInput(
@@ -905,100 +1058,124 @@ class IntroModal(discord.ui.Modal, title="AMBANIMESQD • Member Dossier"):
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        member = interaction.user
-
-        roles_to_add = []
-        roles_to_remove = []
-        role_info = []
-
-        member_role = interaction.guild.get_role(MEMBER_ROLE_ID)
-        if member_role:
-            role_info.append(member_role.name)
-            if member_role not in member.roles:
-                roles_to_add.append(member_role)
-
-        gender_type = detect_gender(self.gender.value)
-        male_role = interaction.guild.get_role(MALE_ROLE_ID)
-        female_role = interaction.guild.get_role(FEMALE_ROLE_ID)
-
-        if gender_type == "male" and male_role:
-            role_info.append(male_role.name)
-            if male_role not in member.roles:
-                roles_to_add.append(male_role)
-            if female_role and female_role in member.roles:
-                roles_to_remove.append(female_role)
-        elif gender_type == "female" and female_role:
-            role_info.append(female_role.name)
-            if female_role not in member.roles:
-                roles_to_add.append(female_role)
-            if male_role and male_role in member.roles:
-                roles_to_remove.append(male_role)
-
-        try:
-            if roles_to_add:
-                await member.add_roles(*roles_to_add, reason="Completed member dossier")
-            if roles_to_remove:
-                await member.remove_roles(*roles_to_remove, reason="Updated gender role")
-        except discord.Forbidden:
-            print(
-                f"WARNING: Missing role hierarchy permissions for {member.display_name}. "
-                f"Ensure bot role sits above CLUB and Gender roles."
-            )
-        except Exception as e:
-            print(f"Role assignment error: {e}")
-
-        try:
-            member = await interaction.guild.fetch_member(member.id)
-        except Exception:
-            pass
-
-        asal_clean = self.asal.value.strip()
-        umur_clean = self.umur.value.strip()
-        gender_clean = self.gender.value.strip()
-        hobi_clean = self.hobi.value.strip()
-        bio_clean = self.biodata.value.strip()
-
-        web_roles = get_member_web_roles(member)
-        member_number = await save_member_data(
-            member,
-            asal_clean,
-            gender_clean,
-            umur_clean,
-            hobi_clean,
-            bio_clean,
-            web_roles,
+        member, data, role_info = await _apply_dossier_roles_and_save(
+            interaction,
+            self.asal.value,
+            self.umur.value,
+            self.gender.value,
+            self.hobi.value,
+            self.biodata.value,
+            assign_member_role=True,
         )
 
-        data = (member_number, asal_clean, gender_clean, umur_clean, hobi_clean, bio_clean)
         card_buffer = await generate_id_card(member, data)
-        file = discord.File(fp=card_buffer, filename=f"member_pass_{member.id}.jpg")
+        try:
+            file = discord.File(fp=card_buffer, filename=f"member_pass_{member.id}.jpg")
+            role_text = ", ".join(f"**{r}**" for r in role_info) if role_info else "member"
 
-        role_text = ", ".join(f"**{r}**" for r in role_info) if role_info else "member"
+            ktp_channel = interaction.guild.get_channel(KTP_CHANNEL_ID) if interaction.guild else None
+            if ktp_channel:
+                await ktp_channel.send(
+                    content=(
+                        f"🪪 **AMBANIMESQD MEMBER PASS** — Welcome to the circle, {member.mention}.\n"
+                        f"*(Kartu Identitas resmi telah diterbitkan)*"
+                    ),
+                    file=file
+                )
+                await interaction.followup.send(
+                    f"Your dossier is registered. Roles {role_text} are now active, your Member Pass has been posted in {ktp_channel.mention}, "
+                    f"and your profile is live in our web registry.\n"
+                    f"*(Data dirimu tercatat. Kartu identitas resmi telah terbit dan tayang di direktori web.)*",
+                    view=MemberDirectoryView(),
+                    ephemeral=True
+                )
+            else:
+                await interaction.followup.send(
+                    "Your Member Pass has been issued and published to our web registry.\n"
+                    "*(Kartu identitas resmi telah diterbitkan dan tayang di portal web.)*",
+                    file=file,
+                    view=MemberDirectoryView(),
+                    ephemeral=True
+                )
+        finally:
+            card_buffer.close()
+            gc.collect()
 
-        ktp_channel = interaction.guild.get_channel(KTP_CHANNEL_ID)
-        if ktp_channel:
-            await ktp_channel.send(
+
+class EditIntroModal(discord.ui.Modal, title="AMBANIMESQD • Edit Dossier"):
+    def __init__(
+        self,
+        asal_default: str = "",
+        umur_default: str = "",
+        gender_default: str = "",
+        hobi_default: str = "",
+        bio_default: str = "",
+    ):
+        super().__init__()
+        self.asal = discord.ui.TextInput(
+            label="Origin / Domisili",
+            placeholder="e.g. Bandung, Indonesia / Tokyo",
+            default=asal_default[:28],
+            max_length=28,
+        )
+        self.umur = discord.ui.TextInput(
+            label="Age / Umur",
+            placeholder="e.g. 20",
+            default=umur_default[:15],
+            max_length=15,
+        )
+        self.gender = discord.ui.TextInput(
+            label="Gender / Jenis Kelamin",
+            placeholder="Male / Female (Pria / Wanita)",
+            default=gender_default[:20],
+            max_length=20,
+        )
+        self.hobi = discord.ui.TextInput(
+            label="Hobbies / Hobi",
+            placeholder="e.g. Editing, Gaming, Music",
+            default=hobi_default[:45],
+            max_length=45,
+        )
+        self.biodata = discord.ui.TextInput(
+            label="Biography / Biodata",
+            style=discord.TextStyle.paragraph,
+            placeholder="Write a short intro about yourself / Tulis perkenalan singkat tentang dirimu...",
+            default=bio_default[:220],
+            max_length=220,
+        )
+        self.add_item(self.asal)
+        self.add_item(self.umur)
+        self.add_item(self.gender)
+        self.add_item(self.hobi)
+        self.add_item(self.biodata)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        member, data, _ = await _apply_dossier_roles_and_save(
+            interaction,
+            self.asal.value,
+            self.umur.value,
+            self.gender.value,
+            self.hobi.value,
+            self.biodata.value,
+            assign_member_role=False,
+        )
+
+        card_buffer = await generate_id_card(member, data)
+        try:
+            file = discord.File(fp=card_buffer, filename=f"member_pass_{member.id}.jpg")
+            await interaction.followup.send(
                 content=(
-                    f"🪪 **AMBANIMESQD MEMBER PASS** — Welcome to the circle, {member.mention}.\n"
-                    f"*(Kartu Identitas resmi telah diterbitkan)*"
+                    "✅ Your dossier has been updated and synchronized with the web registry.\n"
+                    "*(Data profilmu berhasil diperbarui dan disinkronkan ke direktori web.)*"
                 ),
-                file=file
-            )
-            await interaction.followup.send(
-                f"Your dossier is registered. Roles {role_text} are now active, your Member Pass has been posted in {ktp_channel.mention}, "
-                f"and your profile is live in our web registry.\n"
-                f"*(Data dirimu tercatat. Kartu identitas resmi telah terbit dan tayang di direktori web.)*",
-                view=MemberDirectoryView(),
-                ephemeral=True
-            )
-        else:
-            await interaction.followup.send(
-                "Your Member Pass has been issued and published to our web registry.\n"
-                "*(Kartu identitas resmi telah diterbitkan dan tayang di portal web.)*",
                 file=file,
                 view=MemberDirectoryView(),
-                ephemeral=True
+                ephemeral=True,
             )
+        finally:
+            card_buffer.close()
+            gc.collect()
 
 
 # 9. Persistent Bilingual Intro Button
@@ -1050,6 +1227,70 @@ class AmbanimesqdBot(commands.Bot):
 
 
 bot = AmbanimesqdBot()
+
+
+async def _send_ephemeral_error(interaction: discord.Interaction, message: str):
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except Exception:
+        pass
+
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.CommandOnCooldown):
+        retry_after = max(1, int(round(error.retry_after)))
+        await _send_ephemeral_error(
+            interaction,
+            f"⏳ Please wait **{retry_after}s** before using this command again.\n"
+            f"*(Mohon tunggu **{retry_after} detik** sebelum menggunakan perintah ini lagi.)*",
+        )
+        return
+
+    if isinstance(error, app_commands.MissingPermissions):
+        await _send_ephemeral_error(
+            interaction,
+            "🚫 You don't have permission to use this command.\n"
+            "*(Kamu tidak memiliki izin untuk menggunakan perintah ini.)*",
+        )
+        return
+
+    original = error.original if isinstance(error, app_commands.CommandInvokeError) else error
+    print(f"[Slash Command Error] {type(original).__name__}: {original}")
+    traceback.print_exception(type(original), original, original.__traceback__)
+    await _send_ephemeral_error(
+        interaction,
+        "⚠️ Something went wrong while processing your command. Please try again in a moment.\n"
+        "*(Terjadi kendala saat memproses perintah. Silakan coba lagi beberapa saat lagi.)*",
+    )
+
+
+@bot.event
+async def on_member_update(before: discord.Member, after: discord.Member):
+    if after.bot:
+        return
+    if (
+        before.roles == after.roles
+        and before.display_name == after.display_name
+        and before.display_avatar == after.display_avatar
+    ):
+        return
+
+    now = time.monotonic()
+    last_sync = _member_sync_cooldowns.get(after.id, 0.0)
+    if now - last_sync < MEMBER_SYNC_COOLDOWN:
+        return
+    _member_sync_cooldowns[after.id] = now
+
+    try:
+        existing = await get_member_data(after.id)
+        if existing is not None:
+            await sync_member_profile(after, get_member_web_roles(after))
+    except Exception as e:
+        print(f"[Member Update Sync Error] {e}")
 
 
 @bot.command()
@@ -1154,6 +1395,58 @@ async def help_command(interaction: discord.Interaction):
 
 
 @bot.tree.command(
+    name="jadwal",
+    description="View Anime Release Schedule, Seiyuu casts & episode rating heatmaps / Jadwal anime & rating episode"
+)
+async def jadwal_command(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="📅 AMBANIMESQD • ANIME SCHEDULE & EPISODE RATINGS",
+        description=(
+            f"Explore seasonal and classic anime data directly at **{JADWAL_WEB_URL}**:\n"
+            f"*(Pantau jadwal tayang anime, daftar Seiyuu, serta grafik rating episode di **{JADWAL_WEB_URL}**)*\n\n"
+            "🗓️ **Anime Release Schedule / Jadwal Tayang Anime**\n"
+            "Track weekly broadcast times, studio credits, genres, and overall series scores.\n"
+            "*(Cek jadwal rilis mingguan, detail studio, genre, dan skor lengkap setiap judul.)*\n\n"
+            "🎙️ **Japanese Voice Actors / Daftar Seiyuu & Karakter**\n"
+            "Browse official Japanese *Seiyuu* casts paired with their featured characters.\n"
+            "*(Lihat jajaran pengisi suara Jepang/Seiyuu beserta karakter yang diperankan.)*\n\n"
+            "📊 **AMBANIMESQD Graph / Heatmap Rating Per Episode**\n"
+            "Inspect episode-by-episode rating heatmaps to spot peak episodes and copy 60FPS clip keywords.\n"
+            "*(Pantau heatmap rating per episode untuk menemukan episode terbaik dan kata kunci klip 60FPS.)*"
+        ),
+        color=0xD4AF37,
+    )
+    embed.set_footer(text="AMBANIMESQD • Curated Anime Schedule & Rating Archive")
+    await interaction.response.send_message(embed=embed, view=JadwalLinkView())
+
+
+@bot.tree.command(
+    name="vault",
+    description="Access free editing resources: CC presets, 60FPS Twixtor clips, SFX & typography / Gudang aset editing"
+)
+async def vault_command(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="📁 AMBANIMESQD • CREATOR VAULT & EDITING RESOURCES",
+        description=(
+            f"Level up your edits with free curated resources at **{VAULT_WEB_URL}**:\n"
+            f"*(Tingkatkan kualitas editanmu dengan koleksi aset gratis di **{VAULT_WEB_URL}**)*\n\n"
+            "🎨 **Color-Grading CC Presets / Preset Color Grading**\n"
+            "Download ready-to-use Dark Academia, cinematic, and anime-tailored CC presets.\n"
+            "*(Unduh preset color grading siap pakai untuk nuansa sinematik maupun edit anime.)*\n\n"
+            "🎞️ **60FPS Twixtor Clips / Klip Mentahan 60FPS**\n"
+            "Grab smooth 60FPS Twixtor anime clips ready for velocity, AMV, and JJ timelines.\n"
+            "*(Dapatkan klip anime 60FPS halus yang siap masuk timeline velocity, AMV, dan JJ.)*\n\n"
+            "🔊 **SFX & Typography Assets / Efek Suara & Tipografi**\n"
+            "Access crisp risers, impacts, whooshes, and clean typography packs for your edits.\n"
+            "*(Akses paket efek suara dan aset tipografi rapi untuk menyempurnakan karya editingmu.)*"
+        ),
+        color=0xD4AF37,
+    )
+    embed.set_footer(text="AMBANIMESQD • Free Creator Vault for Editors")
+    await interaction.response.send_message(embed=embed, view=VaultLinkView())
+
+
+@bot.tree.command(
     name="ktp",
     description="Present your or another member's official AMBANIMESQD Member Pass / Lihat Kartu Identitas"
 )
@@ -1172,12 +1465,16 @@ async def ktp_command(interaction: discord.Interaction, member: discord.Member =
     await interaction.response.defer()
     await sync_member_profile(target, get_member_web_roles(target))
     card_buffer = await generate_id_card(target, data)
-    file = discord.File(fp=card_buffer, filename=f"member_pass_{target.id}.jpg")
-    await interaction.followup.send(
-        content=f"🪪 **AMBANIMESQD MEMBER PASS — {clean_display_name(target.display_name, target.name)}**",
-        file=file,
-        view=MemberDirectoryView()
-    )
+    try:
+        file = discord.File(fp=card_buffer, filename=f"member_pass_{target.id}.jpg")
+        await interaction.followup.send(
+            content=f"🪪 **AMBANIMESQD MEMBER PASS — {clean_display_name(target.display_name, target.name)}**",
+            file=file,
+            view=KtpActionView(target.id)
+        )
+    finally:
+        card_buffer.close()
+        gc.collect()
 
 
 if __name__ == "__main__":
