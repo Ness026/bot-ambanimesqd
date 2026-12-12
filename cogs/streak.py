@@ -30,7 +30,8 @@ _nudge_cooldowns: dict[tuple[int, int], float] = {}
 # Channel fallback pengingat yang diatur via /streak set-channel
 _custom_reminder_channels: dict[int, int] = {}
 
-MILESTONE_DAYS = {3, 10, 30, 50, 100, 150, 200, 365}
+# Milestone otomatis kirim kartu sertifikat HD (Auto-Flex)
+AUTO_FLEX_MILESTONE_DAYS = {1, 3, 10, 30, 70, 100, 150, 200, 365}
 
 RANK_TAG_PATTERN = re.compile(
     r"\s*(?:\[[^\]]*(?:Wibu|Creator|Kreator|Gaming|Gamer|All-Rounder|All Role|Lv\.\d+)[^\]]*\]|「[^」]*」|\|\s*.*)$",
@@ -71,13 +72,25 @@ def get_flame_stage(days: int) -> dict:
             "core_rgb": (245, 252, 255),
             "embed_color": discord.Color.from_rgb(88, 205, 255),
         }
+    if days >= 70:
+        return {
+            "icon": "💜🔥",
+            "title": "ROYAL AMETHYST",
+            "title_id": "Kobaran Ungu Bangsawan",
+            "next_goal": 100,
+            "next_label": "100D CELESTIAL PHOENIX",
+            "outer_rgb": (186, 92, 255),
+            "mid_rgb": (224, 158, 255),
+            "core_rgb": (252, 240, 255),
+            "embed_color": discord.Color.from_rgb(186, 92, 255),
+        }
     if days >= 30:
         return {
             "icon": "❤️‍🔥👑",
             "title": "CRIMSON INFERNO",
             "title_id": "Kobaran Merah Royal",
-            "next_goal": 100,
-            "next_label": "100D CELESTIAL PHOENIX",
+            "next_goal": 70,
+            "next_label": "70D ROYAL AMETHYST",
             "outer_rgb": (235, 72, 108),
             "mid_rgb": (255, 145, 110),
             "core_rgb": (255, 238, 210),
@@ -231,7 +244,6 @@ async def render_duo_streak_card(
     img = Image.new("RGBA", (W, H), (18, 14, 12, 255))
     base_draw = ImageDraw.Draw(img, "RGBA")
 
-    # Background gradien mahoni mewah
     for y in range(H):
         ratio = y / H
         r = int(20 + ratio * 12)
@@ -239,7 +251,6 @@ async def render_duo_streak_card(
         b = int(13 + ratio * 6)
         base_draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
 
-    # Layer khusus radial glow transparan agar di-blend halus (tidak menimpa teks header)
     cx, cy = W // 2, 212
     glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     glow_draw = ImageDraw.Draw(glow_layer, "RGBA")
@@ -272,7 +283,6 @@ async def render_duo_streak_card(
     muted = (182, 174, 162, 255)
     accent_rgba = (*outer_rgb, 255)
 
-    # Bingkai ganda & ornamen sudut Dark Academia
     draw.rounded_rectangle([18, 16, W - 18, H - 16], radius=22, outline=gold, width=2)
     draw.rounded_rectangle([28, 26, W - 28, H - 26], radius=16, outline=gold_dim, width=1)
     draw_corner_ornament(draw, 36, 34, 1, 1, gold)
@@ -288,28 +298,22 @@ async def render_duo_streak_card(
     font_sub = ImageFont.truetype("assets/Poppins-Regular.ttf", 14)
     font_tiny = ImageFont.truetype("assets/Poppins-Bold.ttf", 11)
 
-    # Header atas (bersih tanpa tertimpa glow)
     draw.text((W // 2, 46), "AMBANIMESQD  •  OFFICIAL DUO STREAK", font=font_header, fill=gold, anchor="mm")
     draw.text((W // 2, 66), "BILINGUAL COMMUNITY BOND ARCHIVE", font=font_sub_header, fill=muted, anchor="mm")
     draw.line([(290, 80), (790, 80)], fill=gold_dim, width=1)
 
-    # Garis energi penghubung antar dua member
     draw.line([(272, cy - 3), (808, cy - 3)], fill=(*outer_rgb, 155), width=3)
     draw.line([(272, cy + 3), (808, cy + 3)], fill=gold_dim, width=1)
 
-    # Medali Pusat
     draw.ellipse([cx - 92, cy - 92, cx + 92, cy + 92], fill=(28, 22, 18, 255), outline=accent_rgba, width=3)
     draw.ellipse([cx - 83, cy - 83, cx + 83, cy + 83], outline=gold, width=1)
 
-    # Ikon Api Vektor TikTok di bagian atas medali
     draw_vector_flame(draw, cx, cy - 39, scale=0.88, outer_rgb=outer_rgb, mid_rgb=mid_rgb, core_rgb=core_rgb)
 
-    # Angka Streak & Label
     draw.text((cx, cy + 16), str(current_streak), font=font_big, fill=ivory, anchor="mm")
     day_label = "DAY STREAK" if current_streak == 1 else "DAYS STREAK"
     draw.text((cx, cy + 54), day_label, font=font_tiny, fill=accent_rgba, anchor="mm")
 
-    # Render Avatar Kiri & Kanan
     avatar_positions = [
         (195, cy, user1, u1_lit),
         (885, cy, user2, u2_lit),
@@ -341,7 +345,6 @@ async def render_duo_streak_card(
         draw.text((ax_c, ay + av_size + 26), clean_name, font=font_name, fill=ivory, anchor="mm")
         draw.text((ax_c, ay + av_size + 48), f"@{usr.name}", font=font_sub, fill=muted, anchor="mm")
 
-        # Pill status harian tiap partner (SPARKED vs WAITING)
         p_w, p_h = 132, 22
         p_y = ay + av_size + 66
         p_fill = (34, 52, 38, 235) if is_lit else (54, 42, 28, 235)
@@ -357,7 +360,6 @@ async def render_duo_streak_card(
         )
         draw.text((ax_c, p_y + p_h // 2), p_label, font=font_tiny, fill=p_text_col, anchor="mm")
 
-    # Badge Tier di bawah medali
     pill_w, pill_h = 310, 36
     pill_y = 328
     draw.rounded_rectangle(
@@ -369,7 +371,6 @@ async def render_duo_streak_card(
     )
     draw.text((cx, pill_y + pill_h // 2), stage["title"], font=font_tier, fill=accent_rgba, anchor="mm")
 
-    # Progress Bar TikTok menuju Milestone berikutnya
     bar_w, bar_h = 440, 12
     bar_x = cx - bar_w // 2
     bar_y = 382
@@ -384,7 +385,6 @@ async def render_duo_streak_card(
     milestone_txt = f"NEXT MILESTONE: {stage['next_label']} ({current_streak}/{goal}D)"
     draw.text((cx, bar_y + 24), milestone_txt, font=font_tiny, fill=gold, anchor="mm")
 
-    # Footer statistik
     lit_both = u1_lit and u2_lit
     status_txt = "IGNITED TODAY (2/2)" if lit_both else "HALF LIT (1/2) — REPLY NOW" if (u1_lit or u2_lit) else "PENDING TODAY (0/2)"
     best_unit = "DAY" if longest_streak == 1 else "DAYS"
@@ -467,12 +467,12 @@ class StreakInviteView(discord.ui.View):
                     "**How to ignite your daily flame / Cara menyalakan api harian:**\n"
                     "• Chat, reply, or mention each other in **AMBANIMESQD** *(Saling balas chat atau mention di server)*\n"
                     "• Hang out together in any Voice Channel *(Nongkrong bareng di Voice Channel)*\n\n"
-                    "⚡ **Start talking now to light Day 1 (1/2 → 2/2 🔥)!**\n"
-                    "*(Ayo langsung ngobrol sekarang untuk menyalakan api hari pertama!)*"
+                    "⚡ **Start talking now to light Day 1 (1/2 → 2/2 🔥) and unlock your First Spark Auto-Flex card!**\n"
+                    "*(Ayo langsung ngobrol sekarang untuk menyalakan api hari pertama dan mendapatkan kartu Auto-Flex pertamamu!)*"
                 ),
                 color=discord.Color.from_rgb(212, 175, 55),
             )
-            embed.set_footer(text="AMBANIMESQD • Flex your bond anytime with /streak flex")
+            embed.set_footer(text="AMBANIMESQD • Auto-Flex cards drop at Day 1, 3, 10, 30, 70 & 100!")
             await interaction.message.edit(content=None, embed=embed, view=self)
         except Exception as e:
             print(f"[Streak Accept Error] {e}")
@@ -583,6 +583,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                         user2_last_date DATE,
                         last_completed_date DATE,
                         last_reminded_date DATE,
+                        last_reminder_stage INT4 DEFAULT 0,
                         created_at TIMESTAMPTZ DEFAULT NOW(),
                         UNIQUE (user1_id, user2_id)
                     );
@@ -590,6 +591,9 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 )
                 await conn.execute(
                     "ALTER TABLE public.member_streaks ADD COLUMN IF NOT EXISTS last_reminded_date DATE;"
+                )
+                await conn.execute(
+                    "ALTER TABLE public.member_streaks ADD COLUMN IF NOT EXISTS last_reminder_stage INT4 DEFAULT 0;"
                 )
         self.voice_streak_loop.start()
         self.daily_streak_reminder_loop.start()
@@ -601,7 +605,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
             await self.pool.close()
 
     def get_fallback_reminder_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        """Channel cadangan (1484499488688181248) HANYA jika DM member dikunci."""
+        """Channel cadangan (1484499488688181248) HANYA jika DM member dikunci atau untuk notifikasi voice."""
         channel_ids = [
             _custom_reminder_channels.get(guild.id),
             STREAK_CHANNEL_ID,
@@ -615,6 +619,57 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 return ch
         return None
 
+    async def _send_milestone_auto_flex(
+        self,
+        guild: discord.Guild,
+        target_channel: discord.abc.Messageable | None,
+        m1: discord.Member,
+        m2: discord.Member,
+        new_streak: int,
+        new_best: int,
+    ):
+        """Merender dan mengirim sertifikat HD Auto-Flex otomatis pada milestone (1, 3, 10, 30, 70, 100, dst.)."""
+        if not target_channel:
+            return
+
+        stage = get_flame_stage(new_streak)
+        if new_streak == 1:
+            headline = f"🔥 FIRST SPARK IGNITED • API HARI PERTAMA MENYALA! ({stage['title']})"
+            desc = (
+                f"{m1.mention} & {m2.mention} just lit their **First Spark (Day 1)** in **AMBANIMESQD**!\n"
+                f"Keep chatting or hanging out in voice daily to reach **3 Days** (`Kindled Flame`)!\n"
+                f"*(Selamat! Api Duo Streak kalian resmi menyala untuk pertama kalinya. Terus jaga apinya setiap hari!)*"
+            )
+        else:
+            headline = f"{stage['icon']} MILESTONE AUTO-FLEX • {stage['title']} ({new_streak} DAYS)!"
+            desc = (
+                f"{m1.mention} & {m2.mention} just unlocked a **{new_streak}-Day Duo Streak** in **AMBANIMESQD**!\n"
+                f"*(Selamat! Api streak kalian resmi mencapai **{new_streak} Hari** — **{stage['title']}** / {stage['title_id']}!)*"
+            )
+
+        embed = discord.Embed(
+            title=headline,
+            description=desc,
+            color=stage["embed_color"],
+        )
+        embed.set_footer(text=f"AMBANIMESQD • Best Record: {new_best} Days • Auto-Flex Milestone")
+
+        card_buf = await render_duo_streak_card(m1, m2, new_streak, new_best, True, True)
+        try:
+            filename = f"auto_flex_{m1.id}_{m2.id}_{new_streak}d.jpg"
+            file = discord.File(fp=card_buf, filename=filename)
+            embed.set_image(url=f"attachment://{filename}")
+            await target_channel.send(
+                content=f"{stage['icon']} {m1.mention} × {m2.mention}",
+                embed=embed,
+                file=file,
+            )
+        except Exception as e:
+            print(f"[Auto-Flex Send Error] {e}")
+        finally:
+            card_buf.close()
+            gc.collect()
+
     async def record_mutual_interaction(
         self,
         guild: discord.Guild,
@@ -622,7 +677,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         partner_id: int,
         message: discord.Message | None = None,
     ):
-        """Mencatat interaksi harian; menyalakan api 2/2 atau mengirim sinyal 1/2 agar partner membalas."""
+        """Mencatat interaksi harian; menyalakan api 2/2 (+ Auto-Flex) atau mengirim sinyal 1/2."""
         if not self.pool or actor_id == partner_id:
             return
 
@@ -686,30 +741,25 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                     pair_id,
                 )
 
-                stage = get_flame_stage(new_streak)
                 if message is not None:
                     try:
                         await message.add_reaction("🔥")
                     except Exception:
                         pass
 
-                    if new_streak in MILESTONE_DAYS:
-                        m1 = guild.get_member(u1)
-                        m2 = guild.get_member(u2)
-                        if m1 and m2:
-                            embed = discord.Embed(
-                                title=f"{stage['icon']} MILESTONE UNLOCKED • {stage['title']}!",
-                                description=(
-                                    f"{m1.mention} & {m2.mention} just reached a **{new_streak}-Day Duo Streak** in **AMBANIMESQD**!\n"
-                                    f"*(Selamat! Api streak kalian berevolusi menjadi **{stage['title']}** — {stage['title_id']}!)*"
-                                ),
-                                color=stage["embed_color"],
-                            )
-                            embed.set_footer(text="AMBANIMESQD • Flex your certificate with /streak flex")
-                            try:
-                                await message.channel.send(embed=embed)
-                            except Exception:
-                                pass
+                # Kirim kartu Auto-Flex otomatis jika hari ke-1, 3, 10, 30, 70, 100, dst.
+                if new_streak in AUTO_FLEX_MILESTONE_DAYS:
+                    m1 = guild.get_member(u1)
+                    m2 = guild.get_member(u2)
+                    if m1 and m2:
+                        target_ch = (
+                            message.channel
+                            if message is not None
+                            else self.get_fallback_reminder_channel(guild)
+                        )
+                        await self._send_milestone_auto_flex(
+                            guild, target_ch, m1, m2, new_streak, new_best
+                        )
             else:
                 # KONDISI 1/2: Baru satu member aktif -> simpan progres & panggil partner membalas
                 await conn.execute(
@@ -846,14 +896,20 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
     async def before_voice_loop(self):
         await self.bot.wait_until_ready()
 
-    @tasks.loop(minutes=20)
+    @tasks.loop(minutes=15)
     async def daily_streak_reminder_loop(self):
-        """Pengingat malam (20:00 - 23:30 WIB) khusus ke DM member; fallback ke channel 1484499488688181248 jika DM dikunci."""
+        """Pengingat streak otomatis 2 tahap: Peringatan Awal (19:00 WIB) & Last Call (22:30 WIB)."""
         if not self.pool:
             return
 
         now_wib = get_wib_now()
-        if not (20 <= now_wib.hour <= 23):
+        current_minutes = now_wib.hour * 60 + now_wib.minute
+        # Stage 1: >= 19:00 WIB (1140 menit), Stage 2: >= 22:30 WIB (1350 menit)
+        if current_minutes >= 1350:
+            target_stage = 2
+        elif current_minutes >= 1140:
+            target_stage = 1
+        else:
             return
 
         today_date, yesterday_date, _ = get_wib_dates()
@@ -861,13 +917,19 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT id, user1_id, user2_id, current_streak, user1_last_date, user2_last_date, last_completed_date
+                SELECT id, user1_id, user2_id, current_streak, user1_last_date, user2_last_date,
+                       last_completed_date, last_reminded_date, last_reminder_stage
                 FROM public.member_streaks
                 WHERE current_streak >= 1
                   AND (last_completed_date IS NULL OR last_completed_date < $1)
-                  AND (last_reminded_date IS NULL OR last_reminded_date < $1)
+                  AND (
+                      last_reminded_date IS NULL
+                      OR last_reminded_date < $1
+                      OR COALESCE(last_reminder_stage, 0) < $2
+                  )
                 """,
                 today_date,
+                target_stage,
             )
 
             for r in rows:
@@ -879,13 +941,20 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                     continue
 
                 await conn.execute(
-                    "UPDATE public.member_streaks SET last_reminded_date = $1 WHERE id = $2",
+                    """
+                    UPDATE public.member_streaks
+                    SET last_reminded_date = $1,
+                        last_reminder_stage = $2
+                    WHERE id = $3
+                    """,
                     today_date,
+                    target_stage,
                     r["id"],
                 )
 
                 cur = r["current_streak"] or 1
                 stage = get_flame_stage(cur)
+                is_last_call = target_stage == 2
 
                 for guild in self.bot.guilds:
                     m1 = guild.get_member(r["user1_id"])
@@ -902,16 +971,27 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                         if already_lit:
                             continue
                         other = m2 if member_obj.id == m1.id else m1
-                        dm_embed = discord.Embed(
-                            title=f"⌛ Don't Lose Your {cur}-Day Streak with {other.display_name}!",
-                            description=(
+                        if is_last_call:
+                            dm_title = f"🚨 FINAL CALL (90 MINS LEFT) • {cur}-Day Streak with {other.display_name}!"
+                            dm_desc = (
+                                f"**LAST CHANCE!** Your **{stage['title']}** streak ({stage['icon']} **{cur} Days**) in **AMBANIMESQD** will reset at **00:00 WIB**!\n"
+                                f"Reply to **{other.display_name}** or join voice right now before midnight!\n\n"
+                                f"*(**KESEMPATAN TERAKHIR!** **Streak {cur} Hari** kalian dengan **{other.display_name}** akan hangus pukul **00:00 WIB**! Segera kirim pesan atau masuk voice sekarang!)*"
+                            )
+                        else:
+                            dm_title = f"⌛ Don't Lose Your {cur}-Day Streak with {other.display_name}!"
+                            dm_desc = (
                                 f"Your **{stage['title']}** streak ({stage['icon']} **{cur} Days**) in **AMBANIMESQD** expires at **00:00 WIB**!\n"
-                                f"Jump back into **AMBANIMESQD** and chat or voice with **{other.display_name}** right now.\n\n"
-                                f"*(Jangan biarkan **Streak {cur} Hari** kalian dengan **{other.display_name}** padam pukul **00:00 WIB**! Masuk ke server **AMBANIMESQD** dan ajak ngobrol sekarang.)*"
-                            ),
-                            color=stage["embed_color"],
+                                f"Jump back into **AMBANIMESQD** and chat or voice with **{other.display_name}** tonight.\n\n"
+                                f"*(Jangan biarkan **Streak {cur} Hari** kalian dengan **{other.display_name}** padam pukul **00:00 WIB**! Masuk ke server **AMBANIMESQD** dan ajak ngobrol malam ini.)*"
+                            )
+
+                        dm_embed = discord.Embed(
+                            title=dm_title,
+                            description=dm_desc,
+                            color=discord.Color.from_rgb(235, 64, 52) if is_last_call else stage["embed_color"],
                         )
-                        dm_embed.set_footer(text="AMBANIMESQD • Duo Streak Protection Reminder")
+                        dm_embed.set_footer(text="AMBANIMESQD • Automatic Streak Protection Reminder")
                         view = discord.ui.View()
                         view.add_item(discord.ui.Button(
                             label="Open AMBANIMESQD Server • Buka Server",
@@ -924,19 +1004,24 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                         except (discord.Forbidden, discord.HTTPException):
                             dm_failed_members.append(member_obj)
 
-                    # 2. Fallback HANYA jika DM member dikunci -> kirim ke channel 1484499488688181248
+                    # 2. Fallback HANYA jika DM member dikunci -> kirim ke channel streak
                     if dm_failed_members and fallback_ch:
                         mentions_str = " ".join(m.mention for m in dm_failed_members)
+                        ch_title = (
+                            f"🚨 LAST CALL STREAK • HAMPIR PADAM ({stage['icon']} {cur}D)"
+                            if is_last_call
+                            else f"⌛ STREAK EXPIRING TONIGHT • PENGINGAT STREAK ({stage['icon']} {cur}D)"
+                        )
                         fallback_embed = discord.Embed(
-                            title=f"⌛ STREAK EXPIRING TONIGHT • PENGINGAT STREAK ({stage['icon']} {cur}D)",
+                            title=ch_title,
                             description=(
                                 f"{m1.mention} × {m2.mention} — Your **{cur}-Day Duo Streak** (**{stage['title']}**) will reset at **00:00 WIB**!\n"
                                 f"Chat together or hop into voice in **AMBANIMESQD** now to keep your flame alive! 🔥\n\n"
                                 f"*(Streak **{cur} Hari** kalian akan padam pukul **00:00 WIB**! Ayo saling balas chat atau masuk voice bareng di server **AMBANIMESQD** sekarang!)*"
                             ),
-                            color=stage["embed_color"],
+                            color=discord.Color.from_rgb(235, 64, 52) if is_last_call else stage["embed_color"],
                         )
-                        fallback_embed.set_footer(text="AMBANIMESQD • Pengingat dikirim ke sini karena DM member dikunci")
+                        fallback_embed.set_footer(text="AMBANIMESQD • Pengingat otomatis dikirim ke sini karena DM member dikunci")
                         try:
                             await fallback_ch.send(content=mentions_str, embed=fallback_embed)
                         except Exception:
@@ -995,15 +1080,17 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 f"{interaction.user.mention} invited {partner.mention} to ignite a **Duo Streak** in **AMBANIMESQD**!\n"
                 f"*({interaction.user.mention} mengundang {partner.mention} untuk menyalakan **Duo Streak** di server **AMBANIMESQD**!)*\n\n"
                 "**TikTok Flame Evolutions / Tingkatan Api:**\n"
+                "• **1 Day** → 🔥 *First Spark* *(Percikan Pertama)*\n"
                 "• **3 Days** → 🔥✨ *Kindled Flame* *(Api Terjaga)*\n"
                 "• **10 Days** → 🧡🔥 *Blazing Bond* *(Ikatan Membara)*\n"
                 "• **30 Days** → ❤️‍🔥👑 *Crimson Inferno* *(Kobaran Royal)*\n"
+                "• **70 Days** → 💜🔥 *Royal Amethyst* *(Kobaran Ungu Bangsawan)*\n"
                 "• **100+ Days** → 💠🔥 *Celestial Phoenix* *(Api Abadi)*\n\n"
                 f"👇 **{partner.display_name}**, click below to accept! *(Klik tombol di bawah untuk menerima!)*"
             ),
             color=discord.Color.from_rgb(212, 175, 55),
         )
-        embed.set_footer(text="AMBANIMESQD • Chat or voice together daily to keep the flame alive")
+        embed.set_footer(text="AMBANIMESQD • Auto-Flex cards drop automatically at Day 1, 3, 10, 30, 70 & 100!")
         view = StreakInviteView(interaction.user, partner, self.pool)
         await interaction.followup.send(content=partner.mention, embed=embed, view=view)
 
