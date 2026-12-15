@@ -1,3 +1,4 @@
+import asyncio
 import os
 import random
 import re
@@ -131,7 +132,7 @@ TRACK_META = {
         "color": discord.Color.from_rgb(88, 101, 242),
     },
     "allrounder": {
-        "label": "All Role",
+        "label": "All Role (Semua Jalur)",
         "role_prefix": "All Role",
         "emoji": "👑",
         "color": discord.Color.from_rgb(212, 175, 55),
@@ -169,6 +170,31 @@ def xp_for_next_level(level: int) -> int:
     return 120 + (level ** 2) * 40
 
 
+def normalize_level_xp(level: int, current_xp: int) -> tuple[int, int, bool]:
+    """Memastikan sisa XP tidak pernah melebihi batas level berikutnya."""
+    lvl = max(1, int(level or 1))
+    xp = max(0, int(current_xp or 0))
+    changed = False
+    while xp >= xp_for_next_level(lvl):
+        xp -= xp_for_next_level(lvl)
+        lvl += 1
+        changed = True
+    return lvl, xp, changed
+
+
+def get_total_xp(level: int, current_xp: int) -> int:
+    """Menghitung total akumulasi XP dari Lv. 1 hingga level dan sisa XP saat ini."""
+    lvl, xp, _ = normalize_level_xp(level, current_xp)
+    total = xp
+    for lv in range(1, lvl):
+        total += xp_for_next_level(lv)
+    return total
+
+
+def format_xp_num(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
 def make_progress_bar(current_xp: int, needed_xp: int, length: int = 10) -> str:
     ratio = min(max(current_xp / max(needed_xp, 1), 0.0), 1.0)
     filled = int(round(ratio * length))
@@ -176,7 +202,9 @@ def make_progress_bar(current_xp: int, needed_xp: int, length: int = 10) -> str:
 
 
 def strip_existing_tag(display_name: str) -> str:
-    return RANK_TAG_PATTERN.sub("", display_name).strip()
+    cleaned = RANK_TAG_PATTERN.sub("", display_name).strip()
+    cleaned = re.sub(r"\s*[|•]+\s*$", "", cleaned).strip()
+    return cleaned or display_name.strip()
 
 
 def build_tagged_nickname(member: discord.Member, primary_track: str, primary_lvl: int) -> str:
@@ -281,10 +309,36 @@ class LevelingCog(commands.Cog):
                 """
             )
 
+        self._normalize_all_db_records()
+
         rows = self.db.execute("SELECT target_id, track FROM channel_tracks").fetchall()
         _channel_track_cache.clear()
         for tid, tr in rows:
             _channel_track_cache[int(tid)] = tr
+
+    def _normalize_all_db_records(self):
+        """Memastikan seluruh data level & XP di SQLite sinkron tanpa sisa XP melebihi batas level."""
+        rows = self.db.execute(
+            "SELECT user_id, wibu_xp, wibu_lvl, creator_xp, creator_lvl, gaming_xp, gaming_lvl FROM user_levels"
+        ).fetchall()
+        updates = []
+        for uid, wxp, wlvl, cxp, clvl, gxp, glvl in rows:
+            n_wlvl, n_wxp, c1 = normalize_level_xp(wlvl, wxp)
+            n_clvl, n_cxp, c2 = normalize_level_xp(clvl, cxp)
+            n_glvl, n_gxp, c3 = normalize_level_xp(glvl, gxp)
+            if c1 or c2 or c3:
+                updates.append((n_wxp, n_wlvl, n_cxp, n_clvl, n_gxp, n_glvl, uid))
+
+        if updates:
+            with self.db:
+                self.db.executemany(
+                    """
+                    UPDATE user_levels
+                    SET wibu_xp = ?, wibu_lvl = ?, creator_xp = ?, creator_lvl = ?, gaming_xp = ?, gaming_lvl = ?
+                    WHERE user_id = ?
+                    """,
+                    updates,
+                )
 
     async def cog_load(self):
         self.voice_xp_loop.start()
@@ -320,10 +374,23 @@ class LevelingCog(commands.Cog):
                 "main_track": "auto",
             }
         else:
+            wlvl, wxp, c1 = normalize_level_xp(row[1], row[0])
+            clvl, cxp, c2 = normalize_level_xp(row[3], row[2])
+            glvl, gxp, c3 = normalize_level_xp(row[5], row[4])
+            if c1 or c2 or c3:
+                with self.db:
+                    self.db.execute(
+                        """
+                        UPDATE user_levels
+                        SET wibu_xp = ?, wibu_lvl = ?, creator_xp = ?, creator_lvl = ?, gaming_xp = ?, gaming_lvl = ?
+                        WHERE user_id = ?
+                        """,
+                        (wxp, wlvl, cxp, clvl, gxp, glvl, user_id),
+                    )
             stats = {
-                "wibu_xp": row[0], "wibu_lvl": row[1],
-                "creator_xp": row[2], "creator_lvl": row[3],
-                "gaming_xp": row[4], "gaming_lvl": row[5],
+                "wibu_xp": wxp, "wibu_lvl": wlvl,
+                "creator_xp": cxp, "creator_lvl": clvl,
+                "gaming_xp": gxp, "gaming_lvl": glvl,
                 "show_nick": row[6],
                 "main_track": row[7] or "auto",
             }
@@ -555,6 +622,12 @@ class LevelingCog(commands.Cog):
 
     @tasks.loop(minutes=VOICE_XP_INTERVAL_MINUTES)
     async def voice_xp_loop(self):
+        # Bersihkan cooldown kedaluwarsa agar penggunaan RAM tetap hemat
+        now = time.time()
+        for uid, ts in list(_user_cooldowns.items()):
+            if now - ts > XP_COOLDOWN * 5:
+                _user_cooldowns.pop(uid, None)
+
         for guild in self.bot.guilds:
             afk_channel_id = guild.afk_channel.id if guild.afk_channel else None
 
@@ -586,6 +659,7 @@ class LevelingCog(commands.Cog):
                         )
                     except Exception:
                         pass
+                    await asyncio.sleep(0.15)
 
     @voice_xp_loop.before_loop
     async def before_voice_xp_loop(self):
@@ -669,9 +743,16 @@ class LevelingCog(commands.Cog):
         _, top_role_name = get_indo_badge_parts(primary_track, primary_lvl)
         mode_label = "Otomatis / Auto" if stats.get("main_track", "auto") == "auto" else "Pilihan / Custom"
 
+        grand_total_xp = sum(
+            get_total_xp(stats[f"{k}_lvl"], stats[f"{k}_xp"]) for k in CORE_TRACKS
+        )
+
         embed = discord.Embed(
             title=f"📊 Profil Aktivitas — {strip_existing_tag(target.display_name)}",
-            description=f"Gelar Aktif ({mode_label}): **{top_role_name} (Lv. {primary_lvl})**",
+            description=(
+                f"Gelar Aktif ({mode_label}): **{top_role_name} (Lv. {primary_lvl})**\n"
+                f"Total XP Keseluruhan: **`{format_xp_num(grand_total_xp)} XP`**"
+            ),
             color=TRACK_META[primary_track]["color"],
         )
         embed.set_thumbnail(url=target.display_avatar.url)
@@ -680,11 +761,15 @@ class LevelingCog(commands.Cog):
             lvl = stats[f"{key}_lvl"]
             xp = stats[f"{key}_xp"]
             needed = xp_for_next_level(lvl)
+            total_track_xp = get_total_xp(lvl, xp)
             bar = make_progress_bar(xp, needed)
             _, tier_role = get_indo_badge_parts(key, lvl)
             embed.add_field(
                 name=f"{tier_role} — Lv. {lvl}",
-                value=f"`{bar}` **{xp}/{needed} XP**",
+                value=(
+                    f"`{bar}` **{format_xp_num(xp)}/{format_xp_num(needed)} XP** "
+                    f"*(Total: `{format_xp_num(total_track_xp)} XP`)*"
+                ),
                 inline=False,
             )
 
@@ -701,38 +786,115 @@ class LevelingCog(commands.Cog):
             app_commands.Choice(name="🌸 Wibu (Anime)", value="wibu"),
             app_commands.Choice(name="🎬 Kreator (Editing)", value="creator"),
             app_commands.Choice(name="🎮 Gamer (HoK / MLBB)", value="gaming"),
+            app_commands.Choice(name="👑 Overall (Semua Jalur)", value="allrounder"),
         ]
     )
     async def leaderboard(self, interaction: discord.Interaction, category: str = "wibu"):
         meta = TRACK_META[category]
-        lvl_col = f"{category}_lvl"
-        xp_col = f"{category}_xp"
 
-        rows = self.db.execute(
-            f"SELECT user_id, {lvl_col}, {xp_col} FROM user_levels ORDER BY {lvl_col} DESC, {xp_col} DESC LIMIT 10"
+        raw_rows = self.db.execute(
+            "SELECT user_id, wibu_xp, wibu_lvl, creator_xp, creator_lvl, gaming_xp, gaming_lvl FROM user_levels"
         ).fetchall()
 
-        if not rows:
+        if not raw_rows:
             return await interaction.response.send_message(
                 "Belum ada data aktivitas tercatat. *(No activity data recorded yet.)*",
-                ephemeral=True
+                ephemeral=True,
             )
 
-        lines = []
+        ranked_entries = []
+        for uid, wxp, wlvl, cxp, clvl, gxp, glvl in raw_rows:
+            if category == "allrounder":
+                total_xp = (
+                    get_total_xp(wlvl, wxp)
+                    + get_total_xp(clvl, cxp)
+                    + get_total_xp(glvl, gxp)
+                )
+                avg_lvl = max(1, (wlvl + clvl + glvl) // 3)
+                _, tier_role = get_indo_badge_parts("allrounder", avg_lvl)
+                detail_str = f"{tier_role} • Avg Lv. **{avg_lvl}**"
+            else:
+                if category == "wibu":
+                    lvl, xp = wlvl, wxp
+                elif category == "creator":
+                    lvl, xp = clvl, cxp
+                else:
+                    lvl, xp = glvl, gxp
+
+                lvl, xp, _ = normalize_level_xp(lvl, xp)
+                total_xp = get_total_xp(lvl, xp)
+                needed = xp_for_next_level(lvl)
+                _, tier_role = get_indo_badge_parts(category, lvl)
+                detail_str = f"{tier_role} • Lv. **{lvl}** (`{format_xp_num(xp)}/{format_xp_num(needed)} XP`)"
+
+            ranked_entries.append({
+                "user_id": uid,
+                "total_xp": total_xp,
+                "detail": detail_str,
+            })
+
+        ranked_entries.sort(key=lambda item: item["total_xp"], reverse=True)
+
+        caller_rank_idx = None
+        caller_entry = None
+        for idx, entry in enumerate(ranked_entries, start=1):
+            if entry["user_id"] == interaction.user.id:
+                caller_rank_idx = idx
+                caller_entry = entry
+                break
+
+        top_10 = ranked_entries[:10]
         medals = ["🥇", "🥈", "🥉"]
-        for idx, (uid, lvl, xp) in enumerate(rows, start=1):
-            prefix = medals[idx - 1] if idx <= 3 else f"`#{idx}`"
-            member = interaction.guild.get_member(uid)
-            name = strip_existing_tag(member.display_name) if member else f"Member ({uid})"
-            _, tier_role = get_indo_badge_parts(category, lvl)
-            lines.append(f"{prefix} **{name}** — *{tier_role}* • Lv. **{lvl}** (`{xp} XP`)")
+        podium_lines = []
+        contender_lines = []
+
+        for idx, entry in enumerate(top_10, start=1):
+            member = interaction.guild.get_member(entry["user_id"]) if interaction.guild else None
+            name = strip_existing_tag(member.display_name) if member else f"Member ({entry['user_id']})"
+            total_fmt = format_xp_num(entry["total_xp"])
+
+            if idx <= 3:
+                podium_lines.append(
+                    f"{medals[idx - 1]} **#{idx} {name}** — Total **`{total_fmt} XP`**\n"
+                    f"┗ {entry['detail']}"
+                )
+            else:
+                contender_lines.append(
+                    f"`#{idx:02d}` **{name}** — Total **`{total_fmt} XP`**\n"
+                    f"┗ {entry['detail']}"
+                )
 
         embed = discord.Embed(
             title=f"{meta['emoji']} Top 10 {meta['label']} — AMBANIMESQD",
-            description="\n".join(lines),
+            description=(
+                "Diurutkan berdasarkan **Total Akumulasi XP** tertinggi.\n"
+                "*(Ranked by highest cumulative Total XP.)*"
+            ),
             color=meta["color"],
         )
-        embed.set_footer(text="AMBANIMESQD • Peringkat Keaktifan Komunitas")
+
+        if podium_lines:
+            embed.add_field(
+                name="🏆 Podium Teratas (Top 3)",
+                value="\n".join(podium_lines),
+                inline=False,
+            )
+
+        if contender_lines:
+            embed.add_field(
+                name="📜 Peringkat #4 – #10",
+                value="\n".join(contender_lines),
+                inline=False,
+            )
+
+        if caller_rank_idx and caller_entry:
+            caller_total = format_xp_num(caller_entry["total_xp"])
+            embed.set_footer(
+                text=f"Peringkat Kamu: #{caller_rank_idx} dari {len(ranked_entries)} member • Total: {caller_total} XP"
+            )
+        else:
+            embed.set_footer(text=f"AMBANIMESQD • Total {len(ranked_entries)} member aktif tercatat")
+
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(
@@ -762,7 +924,7 @@ class LevelingCog(commands.Cog):
                 await sync_to_website_directory(interaction.user)
                 return await interaction.followup.send(
                     "🔕 Gelar pangkat disembunyikan dari nickname. *(Rank title hidden.)*",
-                    ephemeral=True
+                    ephemeral=True,
                 )
             except Exception:
                 return await interaction.followup.send(
@@ -777,7 +939,7 @@ class LevelingCog(commands.Cog):
         if nick_updated:
             await interaction.followup.send(
                 "🔔 Gelar pangkat diaktifkan kembali di nickname! *(Rank title enabled!)*",
-                ephemeral=True
+                ephemeral=True,
             )
         else:
             await interaction.followup.send(

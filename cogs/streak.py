@@ -1,3 +1,4 @@
+import asyncio
 import gc
 import io
 import os
@@ -13,7 +14,7 @@ from discord.ext import commands, tasks
 from PIL import Image, ImageDraw, ImageFont
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-FALLBACK_STREAK_CHANNEL_ID = 1484499488688181248
+FALLBACK_STREAK_CHANNEL_ID = 1582243365129425047
 STREAK_CHANNEL_ID = int(
     os.getenv("STREAK_CHANNEL_ID", str(FALLBACK_STREAK_CHANNEL_ID)).strip()
     or str(FALLBACK_STREAK_CHANNEL_ID)
@@ -29,6 +30,16 @@ _half_lit_announced: set[tuple[int, int, str]] = set()
 _nudge_cooldowns: dict[tuple[int, int], float] = {}
 # Channel fallback pengingat yang diatur via /streak set-channel
 _custom_reminder_channels: dict[int, int] = {}
+
+# Cache pasangan aktif & pasangan yang sudah 2/2 hari ini untuk hemat query DB saat chat ramai
+_active_pairs_cache: set[tuple[int, int]] = set()
+_pairs_cache_updated_at: float = 0.0
+_completed_today_cache: set[tuple[int, int, str]] = set()
+
+# Antrean tunggal render gambar & lock per pasangan agar CPU/RAM Bot-Hosting tetap stabil
+_RENDER_SEMAPHORE = asyncio.Semaphore(1)
+_pair_locks: dict[tuple[int, int], asyncio.Lock] = {}
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 
 # Milestone otomatis kirim kartu sertifikat HD (Auto-Flex)
 AUTO_FLEX_MILESTONE_DAYS = {1, 3, 10, 30, 70, 100, 150, 200, 365}
@@ -48,6 +59,49 @@ def get_wib_dates() -> tuple[date, date, str]:
     today_date = now.date()
     yesterday_date = today_date - timedelta(days=1)
     return today_date, yesterday_date, today_date.strftime("%Y-%m-%d")
+
+
+def get_cached_font(path: str, size: int) -> ImageFont.FreeTypeFont:
+    key = (path, size)
+    font = _FONT_CACHE.get(key)
+    if font is None:
+        font = ImageFont.truetype(path, size)
+        _FONT_CACHE[key] = font
+    return font
+
+
+def get_pair_lock(u1: int, u2: int) -> asyncio.Lock:
+    key = (u1, u2)
+    lock = _pair_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _pair_locks[key] = lock
+    return lock
+
+
+def prune_streak_caches():
+    """Membersihkan cache in-memory yang kedaluwarsa agar RAM & CPU tetap ringan."""
+    now = time.time()
+    _, _, today_str = get_wib_dates()
+
+    for key, ts in list(_recent_channel_chat.items()):
+        if now - ts > 600:
+            _recent_channel_chat.pop(key, None)
+
+    for pair_key, ts in list(_nudge_cooldowns.items()):
+        if now - ts >= 7200:
+            _nudge_cooldowns.pop(pair_key, None)
+
+    for entry in [e for e in _half_lit_announced if e[2] != today_str]:
+        _half_lit_announced.discard(entry)
+
+    for entry in [e for e in _completed_today_cache if e[2] != today_str]:
+        _completed_today_cache.discard(entry)
+
+    if len(_pair_locks) > 300:
+        for pair_key, lock in list(_pair_locks.items()):
+            if not lock.locked() and pair_key not in _active_pairs_cache:
+                _pair_locks.pop(pair_key, None)
 
 
 def clean_card_name(display_name: str, username: str) -> str:
@@ -226,15 +280,19 @@ def draw_corner_ornament(draw: ImageDraw.ImageDraw, x: int, y: int, dx: int, dy:
     draw.polygon(diamond, fill=color)
 
 
-async def render_duo_streak_card(
-    user1: discord.abc.User,
-    user2: discord.abc.User,
+def _build_duo_streak_card_sync(
+    u1_display: str,
+    u1_username: str,
+    u1_av_bytes: bytes | None,
+    u1_lit: bool,
+    u2_display: str,
+    u2_username: str,
+    u2_av_bytes: bytes | None,
+    u2_lit: bool,
     current_streak: int,
     longest_streak: int,
-    u1_lit: bool,
-    u2_lit: bool,
 ) -> io.BytesIO:
-    """Membuat kartu pamer Duo Streak 1080x500 HD mewah bertema TikTok × Dark Academia."""
+    """Fungsi sinkron untuk merender kartu di worker thread agar event loop & CPU tetap stabil."""
     W, H = 1080, 500
     stage = get_flame_stage(current_streak)
     outer_rgb = stage["outer_rgb"]
@@ -255,7 +313,7 @@ async def render_duo_streak_card(
     glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     glow_draw = ImageDraw.Draw(glow_layer, "RGBA")
 
-    for radius in range(122, 86, -3):
+    for radius in range(122, 86, -4):
         alpha = int(34 * (1 - (radius - 86) / 36))
         glow_draw.ellipse(
             [cx - radius, cy - radius, cx + radius, cy + radius],
@@ -264,7 +322,7 @@ async def render_duo_streak_card(
 
     for ax_c, is_lit in ((195, u1_lit), (885, u2_lit)):
         halo_rgb = outer_rgb if is_lit else (165, 136, 76)
-        for r_glow in range(88, 68, -2):
+        for r_glow in range(88, 68, -3):
             a_glow = int(36 * (1 - (r_glow - 68) / 20))
             glow_draw.ellipse(
                 [ax_c - r_glow, cy - r_glow, ax_c + r_glow, cy + r_glow],
@@ -290,13 +348,13 @@ async def render_duo_streak_card(
     draw_corner_ornament(draw, 36, H - 34, 1, -1, gold)
     draw_corner_ornament(draw, W - 36, H - 34, -1, -1, gold)
 
-    font_header = ImageFont.truetype("assets/Poppins-Bold.ttf", 15)
-    font_sub_header = ImageFont.truetype("assets/Poppins-Regular.ttf", 12)
-    font_big = ImageFont.truetype("assets/Poppins-Bold.ttf", 50)
-    font_tier = ImageFont.truetype("assets/Poppins-Bold.ttf", 17)
-    font_name = ImageFont.truetype("assets/Poppins-Bold.ttf", 20)
-    font_sub = ImageFont.truetype("assets/Poppins-Regular.ttf", 14)
-    font_tiny = ImageFont.truetype("assets/Poppins-Bold.ttf", 11)
+    font_header = get_cached_font("assets/Poppins-Bold.ttf", 15)
+    font_sub_header = get_cached_font("assets/Poppins-Regular.ttf", 12)
+    font_big = get_cached_font("assets/Poppins-Bold.ttf", 50)
+    font_tier = get_cached_font("assets/Poppins-Bold.ttf", 17)
+    font_name = get_cached_font("assets/Poppins-Bold.ttf", 20)
+    font_sub = get_cached_font("assets/Poppins-Regular.ttf", 14)
+    font_tiny = get_cached_font("assets/Poppins-Bold.ttf", 11)
 
     draw.text((W // 2, 46), "AMBANIMESQD  •  OFFICIAL DUO STREAK", font=font_header, fill=gold, anchor="mm")
     draw.text((W // 2, 66), "BILINGUAL COMMUNITY BOND ARCHIVE", font=font_sub_header, fill=muted, anchor="mm")
@@ -315,35 +373,40 @@ async def render_duo_streak_card(
     draw.text((cx, cy + 54), day_label, font=font_tiny, fill=accent_rgba, anchor="mm")
 
     avatar_positions = [
-        (195, cy, user1, u1_lit),
-        (885, cy, user2, u2_lit),
+        (195, cy, u1_display, u1_username, u1_av_bytes, u1_lit),
+        (885, cy, u2_display, u2_username, u2_av_bytes, u2_lit),
     ]
     av_size = 138
-    for ax_c, ay_c, usr, is_lit in avatar_positions:
+    for ax_c, ay_c, disp_name, uname, av_bytes, is_lit in avatar_positions:
         ax = ax_c - av_size // 2
         ay = ay_c - av_size // 2
 
-        try:
-            av_bytes = await usr.display_avatar.with_size(256).read()
-            with io.BytesIO(av_bytes) as av_buf, Image.open(av_buf) as av_raw:
-                av_rgba = av_raw.convert("RGBA")
-                av_img = av_rgba.resize((av_size, av_size), Image.Resampling.LANCZOS)
-                av_rgba.close()
-                mask = Image.new("L", (av_size, av_size), 0)
-                ImageDraw.Draw(mask).ellipse((0, 0, av_size - 1, av_size - 1), fill=255)
-                img.paste(av_img, (ax, ay), mask)
-                av_img.close()
-                mask.close()
-        except Exception:
+        pasted_avatar = False
+        if av_bytes:
+            try:
+                with io.BytesIO(av_bytes) as av_buf, Image.open(av_buf) as av_raw:
+                    av_rgba = av_raw.convert("RGBA")
+                    av_img = av_rgba.resize((av_size, av_size), Image.Resampling.LANCZOS)
+                    av_rgba.close()
+                    mask = Image.new("L", (av_size, av_size), 0)
+                    ImageDraw.Draw(mask).ellipse((0, 0, av_size - 1, av_size - 1), fill=255)
+                    img.paste(av_img, (ax, ay), mask)
+                    av_img.close()
+                    mask.close()
+                    pasted_avatar = True
+            except Exception:
+                pass
+
+        if not pasted_avatar:
             draw.ellipse([ax, ay, ax + av_size, ay + av_size], fill=(48, 40, 34, 255))
 
         ring_col = accent_rgba if is_lit else gold
         draw.ellipse([ax - 4, ay - 4, ax + av_size + 4, ay + av_size + 4], outline=ring_col, width=3)
         draw.ellipse([ax - 10, ay - 10, ax + av_size + 10, ay + av_size + 10], outline=gold_dim, width=1)
 
-        clean_name = ellipsize_text(draw, clean_card_name(usr.display_name, usr.name), font_name, 240)
+        clean_name = ellipsize_text(draw, clean_card_name(disp_name, uname), font_name, 240)
         draw.text((ax_c, ay + av_size + 26), clean_name, font=font_name, fill=ivory, anchor="mm")
-        draw.text((ax_c, ay + av_size + 48), f"@{usr.name}", font=font_sub, fill=muted, anchor="mm")
+        draw.text((ax_c, ay + av_size + 48), f"@{uname}", font=font_sub, fill=muted, anchor="mm")
 
         p_w, p_h = 132, 22
         p_y = ay + av_size + 66
@@ -394,11 +457,50 @@ async def render_duo_streak_card(
     final_rgb = img.convert("RGB")
     img.close()
     out = io.BytesIO()
-    final_rgb.save(out, format="JPEG", quality=92, optimize=True)
+    final_rgb.save(out, format="JPEG", quality=90, optimize=True)
     final_rgb.close()
     out.seek(0)
     gc.collect()
     return out
+
+
+async def render_duo_streak_card(
+    user1: discord.abc.User,
+    user2: discord.abc.User,
+    current_streak: int,
+    longest_streak: int,
+    u1_lit: bool,
+    u2_lit: bool,
+) -> io.BytesIO:
+    """Mengantrekan render sertifikat HD (1 per 1 di thread terpisah) agar CPU & RAM Bot-Hosting aman."""
+    async with _RENDER_SEMAPHORE:
+        u1_av_bytes = None
+        u2_av_bytes = None
+        try:
+            u1_av_bytes = await user1.display_avatar.with_size(256).read()
+        except Exception:
+            pass
+        try:
+            u2_av_bytes = await user2.display_avatar.with_size(256).read()
+        except Exception:
+            pass
+
+        result = await asyncio.to_thread(
+            _build_duo_streak_card_sync,
+            user1.display_name,
+            user1.name,
+            u1_av_bytes,
+            u1_lit,
+            user2.display_name,
+            user2.name,
+            u2_av_bytes,
+            u2_lit,
+            current_streak,
+            longest_streak,
+        )
+        # Jeda singkat antar antrean gambar agar beban CPU tetap landai
+        await asyncio.sleep(0.25)
+        return result
 
 
 # View Tombol Undangan Streak (Accept / Decline)
@@ -454,6 +556,8 @@ class StreakInviteView(discord.ui.View):
                     """,
                     u1, u2,
                 )
+
+            _active_pairs_cache.add((u1, u2))
 
             for child in self.children:
                 child.disabled = True
@@ -595,17 +699,44 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 await conn.execute(
                     "ALTER TABLE public.member_streaks ADD COLUMN IF NOT EXISTS last_reminder_stage INT4 DEFAULT 0;"
                 )
+            await self.refresh_active_pairs_cache(force=True)
         self.voice_streak_loop.start()
         self.daily_streak_reminder_loop.start()
+        self.streak_cache_cleanup_loop.start()
 
     async def cog_unload(self):
         self.voice_streak_loop.cancel()
         self.daily_streak_reminder_loop.cancel()
+        self.streak_cache_cleanup_loop.cancel()
         if self.pool:
             await self.pool.close()
 
+    async def refresh_active_pairs_cache(self, force: bool = False):
+        """Menyinkronkan daftar pasangan streak ke memori agar chat ramai tidak membebani DB."""
+        global _active_pairs_cache, _pairs_cache_updated_at
+        if not self.pool:
+            return
+        now = time.time()
+        if not force and (now - _pairs_cache_updated_at) < 60:
+            return
+        try:
+            async with self.pool.acquire() as conn:
+                rows = await conn.fetch("SELECT user1_id, user2_id FROM public.member_streaks")
+            _active_pairs_cache = {(r["user1_id"], r["user2_id"]) for r in rows}
+            _pairs_cache_updated_at = now
+        except Exception as e:
+            print(f"[Streak Cache Sync Error] {e}")
+
+    @tasks.loop(minutes=15)
+    async def streak_cache_cleanup_loop(self):
+        prune_streak_caches()
+
+    @streak_cache_cleanup_loop.before_loop
+    async def before_streak_cache_cleanup(self):
+        await self.bot.wait_until_ready()
+
     def get_fallback_reminder_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        """Channel cadangan (1484499488688181248) HANYA jika DM member dikunci atau untuk notifikasi voice."""
+        """Channel cadangan (1582243365129425047) HANYA jika DM member dikunci atau untuk notifikasi voice."""
         channel_ids = [
             _custom_reminder_channels.get(guild.id),
             STREAK_CHANNEL_ID,
@@ -684,126 +815,136 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         u1, u2 = normalize_pair(actor_id, partner_id)
         today_date, yesterday_date, today_str = get_wib_dates()
 
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT id, current_streak, longest_streak, user1_last_date, user2_last_date, last_completed_date
-                FROM public.member_streaks
-                WHERE user1_id = $1 AND user2_id = $2
-                """,
-                u1, u2,
-            )
-            if not row:
+        if (u1, u2, today_str) in _completed_today_cache:
+            return
+
+        async with get_pair_lock(u1, u2):
+            if (u1, u2, today_str) in _completed_today_cache:
                 return
 
-            pair_id = row["id"]
-            cur_streak = row["current_streak"] or 0
-            best_streak = row["longest_streak"] or 0
-            u1_last = row["user1_last_date"]
-            u2_last = row["user2_last_date"]
-            last_done = row["last_completed_date"]
-
-            if last_done == today_date:
-                return
-
-            if last_done is not None and last_done < yesterday_date and cur_streak > 0:
-                cur_streak = 0
-
-            if actor_id == u1:
-                if u1_last == today_date:
-                    return
-                u1_last = today_date
-            else:
-                if u2_last == today_date:
-                    return
-                u2_last = today_date
-
-            # KONDISI 2/2: Keduanya sudah aktif hari ini -> NYALAKAN API!
-            if u1_last == today_date and u2_last == today_date:
-                new_streak = (cur_streak + 1) if last_done == yesterday_date else 1
-                new_best = max(best_streak, new_streak)
-
-                await conn.execute(
+            async with self.pool.acquire() as conn:
+                row = await conn.fetchrow(
                     """
-                    UPDATE public.member_streaks
-                    SET current_streak = $1,
-                        longest_streak = $2,
-                        user1_last_date = $3,
-                        user2_last_date = $4,
-                        last_completed_date = $5
-                    WHERE id = $6
+                    SELECT id, current_streak, longest_streak, user1_last_date, user2_last_date, last_completed_date
+                    FROM public.member_streaks
+                    WHERE user1_id = $1 AND user2_id = $2
                     """,
-                    new_streak,
-                    new_best,
-                    u1_last,
-                    u2_last,
-                    today_date,
-                    pair_id,
+                    u1, u2,
                 )
+                if not row:
+                    _active_pairs_cache.discard((u1, u2))
+                    return
 
-                if message is not None:
-                    try:
-                        await message.add_reaction("🔥")
-                    except Exception:
-                        pass
+                pair_id = row["id"]
+                cur_streak = row["current_streak"] or 0
+                best_streak = row["longest_streak"] or 0
+                u1_last = row["user1_last_date"]
+                u2_last = row["user2_last_date"]
+                last_done = row["last_completed_date"]
 
-                # Kirim kartu Auto-Flex otomatis jika hari ke-1, 3, 10, 30, 70, 100, dst.
-                if new_streak in AUTO_FLEX_MILESTONE_DAYS:
-                    m1 = guild.get_member(u1)
-                    m2 = guild.get_member(u2)
-                    if m1 and m2:
-                        target_ch = (
-                            message.channel
-                            if message is not None
-                            else self.get_fallback_reminder_channel(guild)
-                        )
-                        await self._send_milestone_auto_flex(
-                            guild, target_ch, m1, m2, new_streak, new_best
-                        )
-            else:
-                # KONDISI 1/2: Baru satu member aktif -> simpan progres & panggil partner membalas
-                await conn.execute(
-                    """
-                    UPDATE public.member_streaks
-                    SET current_streak = $1,
-                        user1_last_date = $2,
-                        user2_last_date = $3
-                    WHERE id = $4
-                    """,
-                    cur_streak,
-                    u1_last,
-                    u2_last,
-                    pair_id,
-                )
+                if last_done == today_date:
+                    _completed_today_cache.add((u1, u2, today_str))
+                    return
 
-                announce_key = (pair_id, actor_id, today_str)
-                if message is not None and announce_key not in _half_lit_announced:
-                    _half_lit_announced.add(announce_key)
-                    try:
-                        await message.add_reaction("⏳")
-                    except Exception:
-                        pass
+                if last_done is not None and last_done < yesterday_date and cur_streak > 0:
+                    cur_streak = 0
 
-                    actor_member = guild.get_member(actor_id)
-                    partner_member = guild.get_member(partner_id)
-                    if actor_member and partner_member:
-                        next_day = cur_streak + 1 if last_done == yesterday_date else 1
-                        prompt_embed = discord.Embed(
-                            description=(
-                                f"⚡ **1/2 SPARK IGNITED • PERCIKAN PERTAMA MENYALA!**\n"
-                                f"{actor_member.mention} sparked today's streak! {partner_member.mention}, reply or chat in **AMBANIMESQD** to ignite **Day {next_day}** 🔥!\n"
-                                f"*(Ayo {partner_member.mention}, balas chat atau voice bareng di server **AMBANIMESQD** untuk menyalakan **Hari ke-{next_day}**!)*"
-                            ),
-                            color=discord.Color.from_rgb(212, 175, 55),
-                        )
+                if actor_id == u1:
+                    if u1_last == today_date:
+                        return
+                    u1_last = today_date
+                else:
+                    if u2_last == today_date:
+                        return
+                    u2_last = today_date
+
+                # KONDISI 2/2: Keduanya sudah aktif hari ini -> NYALAKAN API!
+                if u1_last == today_date and u2_last == today_date:
+                    new_streak = (cur_streak + 1) if last_done == yesterday_date else 1
+                    new_best = max(best_streak, new_streak)
+
+                    await conn.execute(
+                        """
+                        UPDATE public.member_streaks
+                        SET current_streak = $1,
+                            longest_streak = $2,
+                            user1_last_date = $3,
+                            user2_last_date = $4,
+                            last_completed_date = $5
+                        WHERE id = $6
+                        """,
+                        new_streak,
+                        new_best,
+                        u1_last,
+                        u2_last,
+                        today_date,
+                        pair_id,
+                    )
+                    _completed_today_cache.add((u1, u2, today_str))
+
+                    if message is not None:
                         try:
-                            await message.channel.send(
-                                content=partner_member.mention,
-                                embed=prompt_embed,
-                                delete_after=180,
-                            )
+                            await message.add_reaction("🔥")
                         except Exception:
                             pass
+
+                    # Kirim kartu Auto-Flex otomatis jika hari ke-1, 3, 10, 30, 70, 100, dst.
+                    if new_streak in AUTO_FLEX_MILESTONE_DAYS:
+                        m1 = guild.get_member(u1)
+                        m2 = guild.get_member(u2)
+                        if m1 and m2:
+                            target_ch = (
+                                message.channel
+                                if message is not None
+                                else self.get_fallback_reminder_channel(guild)
+                            )
+                            await self._send_milestone_auto_flex(
+                                guild, target_ch, m1, m2, new_streak, new_best
+                            )
+                else:
+                    # KONDISI 1/2: Baru satu member aktif -> simpan progres & panggil partner membalas
+                    await conn.execute(
+                        """
+                        UPDATE public.member_streaks
+                        SET current_streak = $1,
+                            user1_last_date = $2,
+                            user2_last_date = $3
+                        WHERE id = $4
+                        """,
+                        cur_streak,
+                        u1_last,
+                        u2_last,
+                        pair_id,
+                    )
+
+                    announce_key = (pair_id, actor_id, today_str)
+                    if message is not None and announce_key not in _half_lit_announced:
+                        _half_lit_announced.add(announce_key)
+                        try:
+                            await message.add_reaction("⏳")
+                        except Exception:
+                            pass
+
+                        actor_member = guild.get_member(actor_id)
+                        partner_member = guild.get_member(partner_id)
+                        if actor_member and partner_member:
+                            next_day = cur_streak + 1 if last_done == yesterday_date else 1
+                            prompt_embed = discord.Embed(
+                                description=(
+                                    f"⚡ **1/2 SPARK IGNITED • PERCIKAN PERTAMA MENYALA!**\n"
+                                    f"{actor_member.mention} sparked today's streak! {partner_member.mention}, reply or chat in **AMBANIMESQD** to ignite **Day {next_day}** 🔥!\n"
+                                    f"*(Ayo {partner_member.mention}, balas chat atau voice bareng di server **AMBANIMESQD** untuk menyalakan **Hari ke-{next_day}**!)*"
+                                ),
+                                color=discord.Color.from_rgb(212, 175, 55),
+                            )
+                            try:
+                                await message.channel.send(
+                                    content=partner_member.mention,
+                                    embed=prompt_embed,
+                                    delete_after=180,
+                                )
+                            except Exception:
+                                pass
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -834,21 +975,14 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         if not interacted_ids:
             return
 
-        async with self.pool.acquire() as conn:
-            rows = await conn.fetch(
-                """
-                SELECT user1_id, user2_id
-                FROM public.member_streaks
-                WHERE user1_id = $1 OR user2_id = $1
-                """,
-                actor_id,
-            )
+        await self.refresh_active_pairs_cache()
+        _, _, today_str = get_wib_dates()
 
-        partner_ids = set()
-        for r in rows:
-            p_id = r["user2_id"] if r["user1_id"] == actor_id else r["user1_id"]
-            if p_id in interacted_ids:
-                partner_ids.add(p_id)
+        partner_ids = []
+        for p_id in interacted_ids:
+            pair = normalize_pair(actor_id, p_id)
+            if pair in _active_pairs_cache and (pair[0], pair[1], today_str) not in _completed_today_cache:
+                partner_ids.append(p_id)
 
         for p_id in partner_ids:
             try:
@@ -861,6 +995,9 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         """Menyalakan Duo Streak otomatis jika pasangan berada di Voice Channel yang sama."""
         if not self.pool:
             return
+
+        await self.refresh_active_pairs_cache()
+        _, _, today_str = get_wib_dates()
 
         for guild in self.bot.guilds:
             afk_id = guild.afk_channel.id if guild.afk_channel else None
@@ -875,20 +1012,19 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 if len(active_ids) < 2:
                     continue
 
-                async with self.pool.acquire() as conn:
-                    rows = await conn.fetch(
-                        """
-                        SELECT user1_id, user2_id
-                        FROM public.member_streaks
-                        WHERE user1_id = ANY($1::bigint[]) AND user2_id = ANY($1::bigint[])
-                        """,
-                        active_ids,
-                    )
+                active_set = set(active_ids)
+                matched_pairs = [
+                    (u1, u2)
+                    for (u1, u2) in _active_pairs_cache
+                    if u1 in active_set
+                    and u2 in active_set
+                    and (u1, u2, today_str) not in _completed_today_cache
+                ]
 
-                for r in rows:
+                for u1, u2 in matched_pairs:
                     try:
-                        await self.record_mutual_interaction(guild, r["user1_id"], r["user2_id"], message=None)
-                        await self.record_mutual_interaction(guild, r["user2_id"], r["user1_id"], message=None)
+                        await self.record_mutual_interaction(guild, u1, u2, message=None)
+                        await self.record_mutual_interaction(guild, u2, u1, message=None)
                     except Exception:
                         pass
 
@@ -1003,6 +1139,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                             await member_obj.send(embed=dm_embed, view=view)
                         except (discord.Forbidden, discord.HTTPException):
                             dm_failed_members.append(member_obj)
+                        await asyncio.sleep(0.35)
 
                     # 2. Fallback HANYA jika DM member dikunci -> kirim ke channel streak
                     if dm_failed_members and fallback_ch:
@@ -1026,6 +1163,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                             await fallback_ch.send(content=mentions_str, embed=fallback_embed)
                         except Exception:
                             pass
+                        await asyncio.sleep(0.35)
                     break
 
     @daily_streak_reminder_loop.before_loop
@@ -1179,7 +1317,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 inline=False,
             )
 
-        embed.set_footer(text="AMBANIMESQD • Flex certificate: /streak flex @partner | Nudge: /streak nudge @partner")
+        embed.set_footer(text="AMBANIMESQD • Auto-Flex cards drop at milestones | Nudge: /streak nudge @partner")
 
         if pending_partners and target.id == interaction.user.id:
             view = StreakNudgeView(interaction.user, pending_partners)
@@ -1255,63 +1393,6 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
         )
         embed.set_footer(text="AMBANIMESQD • Reply in chat or join voice together!")
         await interaction.response.send_message(content=partner.mention, embed=embed)
-
-    @app_commands.command(
-        name="flex",
-        description="Generate a luxury HD Duo Streak Certificate to show off / Pamerkan sertifikat streak berdua"
-    )
-    @app_commands.describe(partner="Select your streak partner / Pilih partner streak kamu")
-    async def flex_streak(self, interaction: discord.Interaction, partner: discord.Member):
-        if not self.pool:
-            return await interaction.response.send_message("❌ Database is unavailable.", ephemeral=True)
-
-        await interaction.response.defer()
-
-        u1, u2 = normalize_pair(interaction.user.id, partner.id)
-        today_date, yesterday_date, _ = get_wib_dates()
-
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT current_streak, longest_streak, user1_last_date, user2_last_date, last_completed_date
-                FROM public.member_streaks
-                WHERE user1_id = $1 AND user2_id = $2
-                """,
-                u1, u2,
-            )
-
-        if not row:
-            return await interaction.followup.send(
-                f"❌ You don't have a Duo Streak with {partner.mention} yet. Invite them via `/streak invite`!\n"
-                f"*(Kamu belum memiliki Duo Streak dengan {partner.mention}. Undang lewat `/streak invite`!)*"
-            )
-
-        cur = row["current_streak"] or 0
-        best = row["longest_streak"] or 0
-        last_done = row["last_completed_date"]
-
-        if last_done is not None and last_done < yesterday_date:
-            cur = 0
-
-        is_caller_u1 = interaction.user.id == u1
-        caller_lit = (row["user1_last_date"] if is_caller_u1 else row["user2_last_date"]) == today_date
-        partner_lit = (row["user2_last_date"] if is_caller_u1 else row["user1_last_date"]) == today_date
-
-        stage = get_flame_stage(cur)
-        card_buf = await render_duo_streak_card(interaction.user, partner, cur, best, caller_lit, partner_lit)
-        try:
-            file = discord.File(fp=card_buf, filename=f"duo_streak_{interaction.user.id}_{partner.id}.jpg")
-
-            await interaction.followup.send(
-                content=(
-                    f"{stage['icon']} **AMBANIMESQD DUO STREAK — {interaction.user.mention} × {partner.mention}**\n"
-                    f"Stage / Tingkatan: **{stage['title']}** • **{cur} Days** *(Best Record: {best}d)*"
-                ),
-                file=file,
-            )
-        finally:
-            card_buf.close()
-            gc.collect()
 
     @app_commands.command(
         name="leaderboard",
@@ -1408,6 +1489,7 @@ class StreakCog(commands.GroupCog, group_name="streak", group_description="TikTo
                 ephemeral=True,
             )
 
+        _active_pairs_cache.discard((u1, u2))
         await interaction.followup.send(
             f"🕯️ Your Duo Streak with {partner.mention} has been ended.\n"
             f"*(Duo Streak kamu dengan {partner.mention} telah diakhiri.)*",

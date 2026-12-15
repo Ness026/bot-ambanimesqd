@@ -1,3 +1,4 @@
+import asyncio
 import gc
 import io
 import math
@@ -11,7 +12,7 @@ from datetime import datetime
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 
@@ -30,6 +31,10 @@ TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 INTRO_CHANNEL_ID = int(os.getenv("INTRO_CHANNEL_ID", "0").strip() or "0")
 KTP_CHANNEL_ID = int(os.getenv("KTP_CHANNEL_ID", "0").strip() or "0")
 LEVEL_CHANNEL_ID = int(os.getenv("LEVEL_CHANNEL_ID", "1579400506525089924").strip() or "1579400506525089924")
+STAY_VOICE_CHANNEL_ID = int(
+    os.getenv("STAY_VOICE_CHANNEL_ID", "1582246472911552512").strip()
+    or "1582246472911552512"
+)
 MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "0").strip() or "0")
 MALE_ROLE_ID = int(os.getenv("MALE_ROLE_ID", "0").strip() or "0")
 FEMALE_ROLE_ID = int(os.getenv("FEMALE_ROLE_ID", "0").strip() or "0")
@@ -1193,7 +1198,7 @@ class IntroButtonView(discord.ui.View):
         await interaction.response.send_modal(IntroModal())
 
 
-# 10. Bot Initialization (Supabase Pool + Leveling & Streak Cogs)
+# 10. Bot Initialization (Supabase Pool + Leveling & Streak Cogs + 24/7 Voice Presence)
 class AmbanimesqdBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -1208,6 +1213,52 @@ class AmbanimesqdBot(commands.Bot):
             status=discord.Status.online,
             activity=activity
         )
+        self._voice_lock = asyncio.Lock()
+
+    async def ensure_stay_voice(self):
+        """Menjaga bot tetap stand-by 24/7 di voice channel target dalam mode hemat CPU (self_deaf)."""
+        if not STAY_VOICE_CHANNEL_ID:
+            return
+        async with self._voice_lock:
+            try:
+                channel = self.get_channel(STAY_VOICE_CHANNEL_ID)
+                if channel is None:
+                    channel = await self.fetch_channel(STAY_VOICE_CHANNEL_ID)
+                if not isinstance(channel, discord.VoiceChannel):
+                    print(f"[Voice 24/7] Channel {STAY_VOICE_CHANNEL_ID} bukan Voice Channel.")
+                    return
+
+                vc = channel.guild.voice_client
+                if vc and vc.is_connected():
+                    if vc.channel and vc.channel.id != channel.id:
+                        await vc.move_to(channel)
+                    return
+
+                if vc is not None:
+                    try:
+                        await vc.disconnect(force=True)
+                    except Exception:
+                        pass
+
+                await channel.connect(
+                    timeout=30.0,
+                    reconnect=True,
+                    self_deaf=True,
+                    self_mute=True,
+                )
+                print(f"[Voice 24/7] Bot stand-by di #{channel.name} ({channel.id})")
+            except discord.ClientException as e:
+                print(f"[Voice 24/7 Warning] {e} (Pastikan PyNaCl terpasang di requirements.txt)")
+            except Exception as e:
+                print(f"[Voice 24/7 Error] {e}")
+
+    @tasks.loop(minutes=5)
+    async def voice_keepalive_loop(self):
+        await self.ensure_stay_voice()
+
+    @voice_keepalive_loop.before_loop
+    async def before_voice_keepalive(self):
+        await self.wait_until_ready()
 
     async def setup_hook(self):
         await init_db_pool()
@@ -1217,13 +1268,34 @@ class AmbanimesqdBot(commands.Bot):
         await self.load_extension("cogs.streak")
         print("Cogs (leveling & streak) loaded successfully!")
         await self.tree.sync()
+        if not self.voice_keepalive_loop.is_running():
+            self.voice_keepalive_loop.start()
 
     async def close(self):
+        if self.voice_keepalive_loop.is_running():
+            self.voice_keepalive_loop.cancel()
+        for vc in list(self.voice_clients):
+            try:
+                await vc.disconnect(force=True)
+            except Exception:
+                pass
         await close_db_pool()
         await super().close()
 
     async def on_ready(self):
         print(f"Bot is online as {self.user}!")
+        await self.ensure_stay_voice()
+
+    async def on_voice_state_update(
+        self,
+        member: discord.Member,
+        before: discord.VoiceState,
+        after: discord.VoiceState,
+    ):
+        if self.user and member.id == self.user.id:
+            if after.channel is None or after.channel.id != STAY_VOICE_CHANNEL_ID:
+                await asyncio.sleep(3)
+                await self.ensure_stay_voice()
 
 
 bot = AmbanimesqdBot()
